@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -23,6 +24,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -153,6 +155,9 @@ private fun HudRecordingPanel() {
     }
 }
 
+private val RECORDING_ROW_HEIGHT = 30.dp
+private const val RECORDING_VISIBLE_ROWS = 4
+
 @Composable
 private fun RecordingCapturePanel(steps: List<RecordedStep>, isPaused: Boolean) {
     Column(modifier = Modifier.fillMaxWidth()) {
@@ -161,11 +166,16 @@ private fun RecordingCapturePanel(steps: List<RecordedStep>, isPaused: Boolean) 
                 Text("No steps yet — tap a field above.", color = DuckDuckGoTheme.colors.text.secondary, fontFamily = VarelaRound, fontSize = 12.sp)
             }
         } else {
+            // Always show the newest steps: follow the list to its end whenever a step is added, and size it for 4 rows.
+            val listState = rememberLazyListState()
+            LaunchedEffect(steps.size) {
+                if (steps.isNotEmpty()) listState.scrollToItem(steps.lastIndex)
+            }
             LazyColumn(
+                state = listState,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f, fill = false)
-                    .heightIn(max = 150.dp)
+                    .height(RECORDING_ROW_HEIGHT * minOf(steps.size, RECORDING_VISIBLE_ROWS))
             ) {
                 items(steps, key = { it.id }) { step ->
                     RecordingStepRow(step)
@@ -186,8 +196,8 @@ private fun RecordingCapturePanel(steps: List<RecordedStep>, isPaused: Boolean) 
 @Composable
 private fun RecordingStepRow(step: RecordedStep) {
     var showPicker by remember { mutableStateOf(false) }
-    Row(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp).clickable(enabled = !step.verified) { showPicker = true }, verticalAlignment = Alignment.CenterVertically) {
-        Text("${step.sequenceIndex}. ${step.displayLabel}", color = DuckDuckGoTheme.colors.text.primary, fontFamily = VarelaRound, fontSize = 13.sp, modifier = Modifier.weight(1f))
+    Row(modifier = Modifier.fillMaxWidth().height(RECORDING_ROW_HEIGHT).clickable(enabled = !step.verified) { showPicker = true }, verticalAlignment = Alignment.CenterVertically) {
+        Text("${step.sequenceIndex}. ${step.displayLabel}", color = DuckDuckGoTheme.colors.text.primary, fontFamily = VarelaRound, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         if (step.isField && step.fieldType.isNotBlank()) { RecordingChip(step.fieldType, compact = true) {}; Spacer(Modifier.width(6.dp)) }
         else if (step.isField && !step.verified) { RecordingChip("Assign", compact = true) { showPicker = true }; Spacer(Modifier.width(6.dp)) }
         Text(if (step.verified) "✓" else "✗", color = if (step.verified) Color(0xFF2E7D32) else Color(0xFFD32F2F),

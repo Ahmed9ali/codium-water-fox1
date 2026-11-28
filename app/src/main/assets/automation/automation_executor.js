@@ -435,8 +435,51 @@
     return !!live && valueMatches(text(live) || live.value || "", p, true);
   }
 
+  // The native HUD sits over the top or bottom part of the screen and page script cannot see it. Real touches must
+  // stay in the band it leaves free.
+  function safeBand() {
+    var vh = window.innerHeight || 800;
+    return g.__ddgHudTop ? { lo: vh * 0.38, hi: vh * 0.96 } : { lo: vh * 0.04, hi: vh * 0.64 };
+  }
+  // the part of an element that is really on screen: its box cut by every clipping ancestor and the viewport
+  function visibleRect(el) {
+    var r = el.getBoundingClientRect(), vw = window.innerWidth || 9999, vh = window.innerHeight || 9999;
+    var L = Math.max(r.left, 0), T = Math.max(r.top, 0), R = Math.min(r.right, vw), B = Math.min(r.bottom, vh);
+    for (var n = el.parentElement; n && n !== document.body && n !== document.documentElement; n = n.parentElement) {
+      try {
+        var st = n.ownerDocument.defaultView.getComputedStyle(n);
+        if (/(hidden|auto|scroll|clip)/.test(st.overflowY + " " + st.overflowX)) {
+          var c = n.getBoundingClientRect();
+          L = Math.max(L, c.left); T = Math.max(T, c.top); R = Math.min(R, c.right); B = Math.min(B, c.bottom);
+        }
+      } catch (_) {}
+    }
+    return { left: L, top: T, right: Math.max(R, L), bottom: Math.max(B, T), width: Math.max(R - L, 0), height: Math.max(B - T, 0) };
+  }
+  // Stop the page itself from scrolling while a real finger drag is sent over a wheel or list.
+  function lockPage(on, el) {
+    var L = g.__ddgLock;
+    if (!on) {
+      if (L) { try { L.h.style.overflow = L.ho; L.h.style.overscrollBehavior = L.hb; L.b.style.overflow = L.bo; L.b.style.overscrollBehavior = L.bb; if (L.el) L.el.style.touchAction = L.ta; } catch (_) {} g.__ddgLock = null; }
+      return;
+    }
+    if (L) return;
+    var h = document.documentElement, b = document.body;
+    if (!h || !b) return;
+    g.__ddgLock = { h: h, b: b, ho: h.style.overflow, hb: h.style.overscrollBehavior, bo: b.style.overflow, bb: b.style.overscrollBehavior, el: el || null, ta: el ? el.style.touchAction : "" };
+    h.style.overflow = "hidden"; h.style.overscrollBehavior = "none"; b.style.overflow = "hidden"; b.style.overscrollBehavior = "none";
+    if (el) el.style.touchAction = "none";
+    setTimeout(function () { lockPage(false); }, 9000);   // never leave a page frozen
+  }
+
   function nativeInfo(found, trigger, kind, label, p, noScroll) {
-    if (!noScroll) { try { found.scrollIntoView({ block: "center", inline: "nearest" }); } catch (_) {} }
+    if (!noScroll) {
+      // only move the page when the target is off screen or under the HUD; never smooth-scroll (the rect is read at once)
+      var r0 = found.getBoundingClientRect(), band = safeBand(), cy0 = r0.top + r0.height / 2;
+      if (r0.height === 0 || cy0 < band.lo || cy0 > band.hi || r0.left < 0 || r0.right > (window.innerWidth || 9999)) {
+        try { found.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" }); } catch (_) {}
+      }
+    }
     var rect = found.getBoundingClientRect();
     var vv = window.visualViewport;
     return {
@@ -487,8 +530,7 @@
       var sc = listScroller(opts, trigger);
       if (!sc) {
         // no scroll box found: ask the browser to bring the last row into view, then give up to a real drag
-        var lastRow = opts.filter(function (o) { return text(o).length <= 60; }).pop();
-        if (lastRow && i < 3) { try { lastRow.scrollIntoView({ block: "end" }); } catch (_) {} await sleep(250); if (pickOption(scan(), p)) continue; }
+        // (never scrollIntoView here: it scrolls the whole page instead of the list)
         g.__ddgNeedSwipe = opts;
         break;
       }
@@ -521,9 +563,10 @@
 
   // a long list that will not scroll from script: describe a real upward drag over its rows for the engine
   function listSwipe(opts, p) {
+    var band = safeBand();
     var rows = (opts || []).filter(function (o) {
       var t = text(o); if (!t || t.length > 60) return false;
-      var r = o.getBoundingClientRect(); return r.height > 8 && r.height < 120 && r.top >= 0 && r.bottom <= (window.innerHeight || 9999);
+      var r = visibleRect(o); return r.height > 8 && r.height < 120 && r.width > 0;
     });
     if (rows.length < 3) return null;
     // the column of rows that has the most members
@@ -531,14 +574,19 @@
     rows.forEach(function (o) { var r = o.getBoundingClientRect(), k = Math.round((r.left + r.width / 2) / 60); (cols[k] = cols[k] || []).push(o); });
     var best = null; Object.keys(cols).forEach(function (k) { if (!best || cols[k].length > best.length) best = cols[k]; });
     var ys = best.map(function (o) { var r = o.getBoundingClientRect(); return r.top + r.height / 2; }).sort(function (a, b) { return a - b; });
-    var first = best.filter(function (o) { var r = o.getBoundingClientRect(); return r.top + r.height / 2 === ys[0]; })[0];
-    var rr = first.getBoundingClientRect();
+    var first = best[0], fr = first.getBoundingClientRect();
     var sig = text(best[0]) + "|" + text(best[best.length - 1]);
     var W = g.__ddgScrollSwipe = g.__ddgScrollSwipe && g.__ddgScrollSwipe.want === p.wanted ? g.__ddgScrollSwipe : { want: p.wanted, n: 0, sig: "", same: 0 };
     W.n++; if (W.sig === sig) W.same++; else W.same = 0; W.sig = sig;
-    if (W.n > 40 || W.same >= 3) { g.__ddgScrollSwipe = null; return null; }
+    if (W.n > 40 || W.same >= 3) { g.__ddgScrollSwipe = null; lockPage(false); return null; }
+    // drag only inside the free band and inside the list's own visible window
+    var win = visibleRect(scrollParent(first) || first.parentElement || first);
+    var lo = Math.max(band.lo, win.top + 6), hi = Math.min(band.hi, win.bottom - 6);
+    if (hi - lo < 80) { lo = band.lo; hi = band.hi; }
+    var yStart = Math.min(hi, Math.max(ys[ys.length - 1], lo + 80)), yEnd = Math.max(lo, yStart - (hi - lo) * 0.85);
+    lockPage(true);
     var vv = window.visualViewport;
-    return { x: rr.left + rr.width / 2, y: ys[ys.length - 1], y2: Math.max(ys[0] - 4, 4), dpr: window.devicePixelRatio || 1, vx: vv ? vv.offsetLeft : 0, vy: vv ? vv.offsetTop : 0, vs: vv ? vv.scale : 1 };
+    return { x: fr.left + fr.width / 2, y: yStart, y2: yEnd, dpr: window.devicePixelRatio || 1, vx: vv ? vv.offsetLeft : 0, vy: vv ? vv.offsetTop : 0, vs: vv ? vv.scale : 1 };
   }
 
   async function clickOption(found, trigger, p) {
@@ -746,9 +794,20 @@
     var W = g.__ddgWheel;
     for (var it = 0; it < 80; it++) {
       var s = await settledState(col, dp.kind, W);
-      var cr = col.getBoundingClientRect();
-      var vh = col.ownerDocument.defaultView.innerHeight;
-      var top = Math.max(cr.top, 0), bot = Math.min(cr.bottom, vh);
+      // the wheel's real window: its list is often taller than what its clipping parent shows
+      var cr = visibleRect(col), band = safeBand();
+      var top = cr.top, bot = cr.bottom;
+      if (s.items.length >= 2) {
+        var ity = s.items.map(function (i2) { var q = visibleRect(i2.el); return q.height > 0 ? q : null; }).filter(Boolean);
+        if (ity.length >= 2) { top = Math.max(top, Math.min.apply(null, ity.map(function (q) { return q.top; }))); bot = Math.min(bot, Math.max.apply(null, ity.map(function (q) { return q.bottom; }))); }
+      }
+      if (bot - top < 60) { top = Math.max(cr.top, 0); bot = Math.min(cr.bottom, window.innerHeight || 800); }
+      var ctr = (top + bot) / 2;
+      if (ctr > band.hi || ctr < band.lo) {
+        // the wheel lies under the HUD: bring it to mid-screen first
+        try { col.scrollIntoView({ block: "center", behavior: "instant" }); } catch (_) {}
+        await sleep(150); continue;
+      }
       var haveCenter = s.items.length >= 1 && s.center;
       // a date text that does not change when the wheel moves is not a read-out: stop trusting it
       if (W.prevHdr !== undefined && W.prevHdr !== null && s.header === W.prevHdr && haveCenter && W.prevRaw !== undefined && s.center.n !== W.prevRaw) W.hdrDead = true;
@@ -804,6 +863,7 @@
       W.swipes++;
       var mid = (top + bot) / 2, vv = col.ownerDocument.defaultView.visualViewport;
       var nat = nativeInfo(col, null, null, null, null, true);
+      lockPage(true, col);
       return { ok: false, stage: "wheel", err: "wheel needs a drag", swipe: { x: cr.left + cr.width / 2, y: mid - dy / 2, y2: mid + dy / 2, dpr: nat.dpr, vx: nat.vx, vy: nat.vy, vs: nat.vs } };
     }
     g.__ddgWheel = null;
@@ -888,7 +948,11 @@
     function clickable(el) {
       if (!el) return el;
       var direct = el.closest && el.closest(SEL);
-      if (direct && direct !== document.body && direct !== document.documentElement) return direct;
+      if (direct && direct !== document.body && direct !== document.documentElement) {
+        // a big wrapper that merely contains the label is not the control
+        if (direct === el || text(direct).length <= text(el).length + 40) return direct;
+        return el;
+      }
       var n = el;
       for (var i = 0; n && i < 5; i++, n = n.parentElement) {
         if (!n || n === document.body || n === document.documentElement) break;
@@ -913,13 +977,23 @@
     function byText() {
       if (!labels.length) return null;
       var all = deepAll(SEL).filter(visible);
-      var e = all.find(function (x) { return textMatches(x, true); }) || all.find(function (x) { return textMatches(x, false); });
-      if (e) return clickable(e);
+      function smallest(list) {
+        return list.slice().sort(function (a, b) {
+          var d = text(a).length - text(b).length; if (d) return d;
+          var ra = a.getBoundingClientRect(), rb = b.getBoundingClientRect(); return ra.width * ra.height - rb.width * rb.height;
+        })[0];
+      }
+      var ex = all.filter(function (x) { return textMatches(x, true); });
+      if (ex.length) return clickable(smallest(ex));
       var loose = deepAll("div,span,li,p,[role=option],[data-value]").filter(function (x) {
         if (!visible(x)) return false;
         var t = text(x); return t.length > 0 && t.length <= 120 && textMatches(x, true);
       });
-      return loose.length ? clickable(loose[0]) : null;
+      if (loose.length) return clickable(smallest(loose));
+      // contains the label, but only a control that is about the label's size (never a wrapper holding other buttons)
+      var maxLen = Math.max.apply(null, labels.map(function (l) { return l.length; })) + 30;
+      var part = all.filter(function (x) { return textMatches(x, false) && text(x).length <= maxLen; });
+      return part.length ? clickable(smallest(part)) : null;
     }
     var lenient = false;
     function find() {
@@ -942,6 +1016,13 @@
     }
     try {
       var el = hit.el;
+      // the element that really carries the label (a wrapper's centre can sit on some other button)
+      if (labels.length && text(el).length > Math.max.apply(null, labels.map(function (l) { return l.length; })) + 30) {
+        var inner = deepAll("a,button,span,div,p,li,[role=button],[role=link]").filter(function (x) {
+          return x !== el && el.contains(x) && visible(x) && textMatches(x, true);
+        });
+        if (inner.length) { inner.sort(function (a, b) { return text(a).length - text(b).length; }); el = inner[0]; }
+      }
       el.scrollIntoView({ block: "center" });
       await sleep(250);
       if (el.tagName === "A" && el.target === "_blank") el.target = "_self";
@@ -985,6 +1066,8 @@
 
   // ------------------------------------------------------------------ frames
   async function local(kind, params) {
+    g.__ddgHudTop = !!(params && params.hudTop);
+    lockPage(false);
     if (kind === "clickcheck") return await clickcheck();
     if (kind === "fill") return await fill(params);
     if (kind === "click") return await click(params);

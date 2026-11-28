@@ -563,6 +563,7 @@ object AutomationEngine {
             put("wanted", value)
             put("fieldType", step.fieldType.lowercase().replace(Regex("(?<=[a-z])[2-9]$"), ""))   // "dob2" -> "dob"
             put("humanize", humanize)
+            put("hudTop", hudPositionTop)
             if (skipOpen) put("skipOpen", true)
         }
     }
