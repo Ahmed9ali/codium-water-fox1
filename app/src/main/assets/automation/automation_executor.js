@@ -429,10 +429,21 @@
     return null;
   }
   // the selection really happened if the list went away or the control now shows the wanted value
-  function settled(p, found) {
-    if (!found.isConnected || !visible(found)) return true;
+  // the box that holds a row and its sibling rows
+  function listBoxOf(row) {
+    var n = row && row.parentElement;
+    for (var i = 0; n && i < 4; i++, n = n.parentElement) if (n.children && n.children.length >= 3) return n;
+    return null;
+  }
+  function settled(p, found, box) {
     var live = findElement(p);
-    return !!live && valueMatches(text(live) || live.value || "", p, true);
+    if (live && valueMatches(text(live) || live.value || "", p, true)) return true;
+    if (!found.isConnected || !visible(found)) {
+      // the row is gone: that is a pick only if the list closed. A long list that redraws its rows while it moves is still open.
+      if (box && box.isConnected && visible(box) && Array.prototype.filter.call(box.children, function (c) { return isTop(c); }).length >= 3) return false;
+      return true;
+    }
+    return false;
   }
 
   // The native HUD sits over the top or bottom part of the screen and page script cannot see it. Real touches must
@@ -508,6 +519,18 @@
     return bc >= 3 ? best : null;
   }
 
+  // A row that is really on top where it is drawn (not hidden behind an overlay: the page under a full-screen country list).
+  function isTop(o) {
+    try {
+      var r = o.getBoundingClientRect(), w = o.ownerDocument.defaultView;
+      if (r.width <= 0 || r.height <= 0) return false;
+      var cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+      if (cx < 0 || cy < 0 || cx > w.innerWidth || cy > w.innerHeight) return false;
+      var e = o.ownerDocument.elementFromPoint(cx, cy);
+      return !!e && (e === o || o.contains(e) || e.contains(o));
+    } catch (_) { return false; }
+  }
+
   // Look for the wanted option in the list that is open NOW (trigger may be null: list rendered elsewhere).
   async function findInOpenList(p, trigger) {
     // a trigger that is only a small button hides its own children; one that wraps the whole widget (input + dropdown) must not hide the rows
@@ -527,13 +550,14 @@
     for (var i = 0; i < 160 && !found; i++) {
       opts = scan();
       found = pickOption(opts, p);
-      g.__ddgSeen = opts.slice(0, 6).map(function (o) { return text(o).slice(0, 18); }).join(" | ");
+      var tops = opts.filter(isTop);   // rows the finger could reach: the open list, not the page behind it
+      g.__ddgSeen = (tops.length ? tops : opts).slice(0, 6).map(function (o) { return text(o).slice(0, 18); }).join(" | ");
       if (found) break;
-      var sc = listScroller(opts, trigger);
+      var sc = listScroller(tops.length >= 3 ? tops : opts, trigger);
       if (!sc) {
         // no scroll box found: ask the browser to bring the last row into view, then give up to a real drag
         // (never scrollIntoView here: it scrolls the whole page instead of the list)
-        g.__ddgNeedSwipe = opts;
+        g.__ddgNeedSwipe = tops.length >= 3 ? tops : opts;
         break;
       }
       var prevTop = sc.scrollTop, prevCount = opts.length;
@@ -541,7 +565,7 @@
       sc.scrollTop += Math.max(240, sc.clientHeight * 0.95);
       try { sc.dispatchEvent(new (sc.ownerDocument.defaultView.Event)("scroll", { bubbles: true })); } catch (_) {}
       await sleep(i < 4 ? 160 : 110);
-      if (sc.scrollTop === prevTop) { if (++stuck >= 3) { g.__ddgNeedSwipe = opts; break; } await sleep(250); } else stuck = 0;
+      if (sc.scrollTop === prevTop) { if (++stuck >= 3) { g.__ddgNeedSwipe = tops.length >= 3 ? tops : opts; break; } await sleep(250); } else stuck = 0;
       lastCount = prevCount;
     }
     if (found) return found;
@@ -596,16 +620,27 @@
   }
 
   async function clickOption(found, trigger, p) {
-    var tries = [], cand = [rowOf(found), found];
+    var tries = [], cand = [rowOf(found), found], box = listBoxOf(found);
     cand.forEach(function (x) { if (x && tries.indexOf(x) < 0) tries.push(x); });
     for (var t = 0; t < tries.length; t++) {
       synthClick(tries[t]);
       await sleep(500);
-      if (settled(p, found)) return { ok: true, via: "click" };
+      if (settled(p, found, box)) return { ok: true, via: "click" };
     }
     // The page ignored synthetic events. Hand the exact screen position to the engine so it can send a real touch.
-    var n = nativeInfo(found);
-    g.__ddgPick = { p: p, found: found, label: text(found).slice(0, 40) };
+    // bring the row to the free part of the screen first, and wait: a long list redraws its rows after it moves
+    for (var k = 0; k < 3; k++) {
+      if (!found.isConnected) { var f2 = pickOption(findOptions(), p); if (f2) found = f2; }
+      var rr = found.getBoundingClientRect(), bd = safeBand(), cyr = rr.top + rr.height / 2;
+      if (rr.height === 0 || cyr < bd.lo || cyr > bd.hi) {
+        try { found.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" }); } catch (_) {}
+        await sleep(300); continue;
+      }
+      break;
+    }
+    if (!found.isConnected) { var f3 = pickOption(findOptions(), p); if (f3) found = f3; }
+    var n = nativeInfo(found, null, null, null, null, true);
+    g.__ddgPick = { p: p, found: found, box: box, label: text(found).slice(0, 40) };
     return {
       ok: false,
       err: 'clicked option <' + lower(found.tagName) + '> "' + text(found).slice(0, 40) + '" but the page ignored it' + (trigger ? ' (trigger still "' + text(trigger).slice(0, 20) + '")' : ""),
@@ -658,7 +693,7 @@
     if (!pk) return J({ ok: false, err: "nothing to verify" });
     await sleep(300);
     if (pk.check) return isChecked(pk.check) === pk.want ? J({ ok: true, via: "real tap" }) : J({ ok: false, err: "a real tap did not change the checkbox" });
-    if (settled(pk.p, pk.found)) return J({ ok: true, via: "real tap" });
+    if (settled(pk.p, pk.found, pk.box)) return J({ ok: true, via: "real tap" });
     var live = findElement(pk.p);
     return J({ ok: false, err: 'a real tap on "' + pk.label + '" did not change the field (it shows "' + (live ? text(live).slice(0, 20) : "?") + '")' });
   }
@@ -776,13 +811,14 @@
   // wait until the wheel stops moving (snap animation), then read it
   async function settledState(col, kind, W) {
     var last = null, same = 0, st = null;
-    for (var i = 0; i < 14; i++) {
+    await sleep(70);
+    for (var i = 0; i < 16; i++) {
       st = wheelState(col, kind);
       var hp = headerPart(col, kind);
       var key = (hp === null ? "-" : hp) + "|" + (st.center ? st.center.n : "-");
       if (key === last) { if (++same >= 2) break; } else same = 0;
       last = key;
-      await sleep(220);
+      await sleep(110);
     }
     st.header = headerPart(col, kind);
     if (st.items.length >= 3) {
@@ -826,9 +862,42 @@
     })();
   }
 
+  // Some wheels sit on top of a real (often hidden) date input. When one is there and its text can be rebuilt for the wanted
+  // date, write it and fire input/change: no dragging at all. The wheel's own read-out must confirm it, else it is put back.
+  async function trySetHiddenDate(col, p, dp) {
+    try {
+      var want = parseDate(p.wanted); if (!want) return false;
+      var cy = headerPart(col, "y"), cm = headerPart(col, "m"), cd = headerPart(col, "d");
+      if (cy === null || cm === null || cd === null || cm === cd) return false;
+      var box = col.parentElement, seen = [];
+      for (var k = 0; box && k < 8; k++, box = box.parentElement) {
+        var ins = box.querySelectorAll("input");
+        for (var i = 0; i < ins.length && i < 40; i++) {
+          var inp = ins[i], v = String(inp.value || ""), toks = v.match(/\d+/g);
+          if (!toks || toks.length !== 3 || v.length > 12 || seen.indexOf(inp) >= 0) continue;
+          seen.push(inp);
+          var roles = toks.map(function (t) { var n = parseInt(t, 10); return n === cy || (t.length === 2 && n === cy % 100) ? "y" : n === cm ? "m" : n === cd ? "d" : ""; });
+          if (roles.slice().sort().join("") !== "dmy") continue;
+          var idx = 0, nv = v.replace(/\d+/g, function (t) {
+            var r = roles[idx++], n = r === "y" ? want.y : r === "m" ? want.m : want.d;
+            var s2 = String(n); return t.length > s2.length ? s2.padStart(t.length, "0") : (r === "y" && t.length === 2 ? s2.slice(-2) : s2);
+          });
+          var w = inp.ownerDocument.defaultView, d = Object.getOwnPropertyDescriptor(w.HTMLInputElement.prototype, "value");
+          if (!d || !d.set) continue;
+          d.set.call(inp, nv); dispatch(inp, "input"); dispatch(inp, "change");
+          await sleep(350);
+          var h = headerPart(col, dp.kind);
+          if (h === dp.n) return true;
+          d.set.call(inp, v); dispatch(inp, "input"); dispatch(inp, "change");   // did not move the wheel: put it back
+        }
+      }
+    } catch (_) {}
+    return false;
+  }
+
   async function chooseWheel(col, p) {
     var dp = datePart(p);
-    if (!g.__ddgWheel || g.__ddgWheel.col !== col) g.__ddgWheel = { col: col, lastCenter: null, stuck: 0, synthDead: false, flip: false, swipes: 0, lastDist: null, gain: 1, lastReq: null, lastCur: null, sign: 0, rowH: 0, noMove: 0, rounds: 0, okHits: 0 };
+    if (!g.__ddgWheel || g.__ddgWheel.col !== col) g.__ddgWheel = { col: col, lastCenter: null, stuck: 0, synthDead: false, flip: false, swipes: 0, lastDist: null, gain: 1, lastReq: null, lastCur: null, sign: 0, rowH: 0, noMove: 0, rounds: 0, okHits: 0, lastNom: null, hist: [], cyc: 0, gainSmall: 0 };
     var W = g.__ddgWheel;
     for (var it = 0; it < 120; it++) {
       var s = await settledState(col, dp.kind, W);
@@ -851,9 +920,17 @@
       if (W.prevHdr !== undefined && W.prevHdr !== null && s.header === W.prevHdr && haveCenter && W.prevRaw !== undefined && s.center.n !== W.prevRaw) W.hdrDead = true;
       W.prevHdr = s.header; W.prevRaw = haveCenter ? s.center.n : undefined;
       if (W.hdrDead) s.header = null;
+      // injected touches moved the page's state but not the drawn wheel (header and wheel disagree): use a real finger instead
+      if (g.__ddgFam && g.__ddgFam !== "none" && s.header !== null && haveCenter && s.marked && s.header !== s.center.n) {
+        g.__ddgFam = "none"; W.gain = 1; W.gainSmall = 0; W.lastNom = null; W.lastCur = null; W.hist = []; W.cyc = 0; W.noMove = 0; continue;
+      }
       var cn = (haveCenter && s.marked) ? s.center.n : (s.header !== null ? s.header : (haveCenter ? s.center.n : null));
       if (cn === null) return { ok: false, err: "the wheel shows no readable items" };
       var need = dp.n - cn;
+      if (need !== 0 && (!W.hiddenTried || (W.cyc >= 3 && W.hiddenTried === true))) {
+        W.hiddenTried = W.hiddenTried ? 2 : true;
+        if (await trySetHiddenDate(col, p, dp)) { await sleep(150); continue; }
+      }
       if (need === 0) {
         // the value must still be right a moment later (a wheel can settle back)
         await sleep(350);
@@ -863,12 +940,21 @@
         continue;
       }
       W.rounds++;
-      // learn how far the wheel really moves for a finger drag (some wheels fling, some move 1:1)
-      if (W.lastReq !== null && W.lastCur !== null) {
+      // learn how far the wheel really moves for a finger drag: rows moved per row of finger travel
+      if (W.lastNom !== null && W.lastCur !== null) {
         var moved = cn - W.lastCur;
         if (moved === 0) W.noMove++;
-        else { W.noMove = 0; var gn = moved / W.lastReq; if (gn > 0.05) W.gain = Math.max(-25, Math.min(25, gn)); }
+        else {
+          W.noMove = 0;
+          var gn = moved / W.lastNom;
+          if (gn > 0.05) { if (Math.abs(W.lastNom) < 2.2) W.gainSmall = Math.min(40, gn); else W.gain = Math.min(40, gn); }
+        }
+        W.lastNom = null;
       }
+      // a value visited again without arriving: the drag size must change, not repeat
+      W.hist.push(cn);
+      if (W.hist.length > 6) W.hist.shift();
+      if (W.hist.length >= 3 && W.hist.indexOf(cn) < W.hist.length - 1) W.cyc++; else if (W.hist.length >= 2 && W.hist[W.hist.length - 2] !== cn) W.cyc = Math.max(0, W.cyc - 1);
       if (W.lastCenter === cn) W.stuck++; else W.stuck = 0;
       W.lastCenter = cn;
       if (W.noMove >= 5 || W.rounds > 90) { g.__ddgWheel = null; return { ok: false, err: "the " + dp.kind + " wheel would not move to " + p.wanted + " (stuck on " + cn + ")" }; }
@@ -887,41 +973,51 @@
           if (W.tapped !== true) { W.tapped = true; return { ok: false, stage: "wheel", err: "wheel needs a real tap", native: nativeInfo(pick.el, null, null, null, null, true) }; }
         }
       }
-      // real drag: how many rows to move, corrected by the learned gain
+      // real drag: how many rows of finger travel, corrected by the learned gain
       var sign = W.sign || 1, rowH = W.rowH || (bot - top) / 5 || 40;
-      // 1st choice: inject the whole drag from script. Falls back to a real touch when the page ignores it.
-      W.fams = W.fams || ["touch", "pointer", "mouse"];
-      if (W.fams.length) {
-        if (W.jsFrom !== undefined) {
-          if (cn === W.jsFrom) { if (++W.jsDead >= 2) { W.fams.shift(); W.jsDead = 0; W.jsFrom = undefined; W.gain = 1; W.noMove = 0; W.lastReq = null; continue; } }
-          else W.jsDead = 0;
-        }
-        W.jsDead = W.jsDead || 0;
-        var dyJ = -(need / (W.gain || 1)) * sign * rowH;
-        if (Math.abs(dyJ) > 3000) dyJ = dyJ > 0 ? 3000 : -3000;
-        if (Math.abs(dyJ) < 12) dyJ = dyJ >= 0 ? 12 : -12;
-        W.jsFrom = cn; W.lastReq = need; W.lastCur = cn;
-        await fireDrag(col, W.fams[0], dyJ);
-        await sleep(300);
-        continue;
-      }
-      var reqVal = need / (W.gain || 1);
+      var gUse = (Math.abs(need) < 3 && W.gainSmall) ? W.gainSmall : (W.gain || 1);
+      var scales = [1, 0.55, 0.8, 0.35, 1.3, 0.7];
+      var reqVal = need / gUse * (W.cyc > 0 ? scales[W.cyc % scales.length] : 1);
       if (W.noMove > 0) reqVal *= Math.pow(1.7, W.noMove);
       var dy = -reqVal * sign * rowH;               // finger moves up when the wanted value lies further down the list
-      var maxTravel = Math.max(rowH, (band.hi - band.lo) * 0.85);   // the finger may leave the wheel: its handlers keep tracking
-      var minTravel = 26;
-      if (Math.abs(dy) > maxTravel) dy = dy > 0 ? maxTravel : -maxTravel;
+      var minTravel = Math.max(14, rowH * 0.4);
+      // 1st choice: inject the drag from script (any distance). Probed once per page; real touch when ignored.
+      if (g.__ddgFam === undefined) {
+        W.lastCur = cn;
+        var probe = ["touch", "pointer", "mouse"], hit = null;
+        for (var pi = 0; pi < probe.length && !hit; pi++) {
+          await fireDrag(col, probe[pi], rowH * 1.6 * (need > 0 ? -sign : sign));
+          await sleep(320);
+          var sp = await settledState(col, dp.kind, W), hp = headerPart(col, dp.kind);
+          var cp = (sp.center && sp.marked) ? sp.center.n : (hp !== null ? hp : (sp.center ? sp.center.n : null));
+          var visOk = !!(sp.center && sp.marked && sp.center.n !== cn && (hp === null || hp === sp.center.n));   // header AND the drawn wheel moved together
+          if (cp !== null && cp !== cn && (visOk || !(sp.center && sp.marked))) hit = probe[pi];
+        }
+        g.__ddgFam = hit || "none";
+        W.lastNom = null; W.lastCur = null; W.gain = 1; W.gainSmall = 0; W.hist = [];
+        continue;
+      }
       if (Math.abs(dy) < minTravel) dy = dy > 0 ? minTravel : -minTravel;
-      W.lastCur = cn;
+      if (g.__ddgFam !== "none") {
+        if (Math.abs(dy) > 3000) dy = dy > 0 ? 3000 : -3000;
+        W.lastNom = -dy * sign / rowH; W.lastCur = cn; W.swipes++;
+        await fireDrag(col, g.__ddgFam, dy);
+        await sleep(250);
+        continue;
+      }
+      // a real finger. The drag is handed straight to the page's view (the HUD cannot block it), so it may run across the
+      // whole screen: start at the end of the wheel that leaves room for the full travel.
+      var vh = window.innerHeight || 800;
+      if (Math.abs(dy) > vh - 24) dy = dy > 0 ? vh - 24 : -(vh - 24);
       W.swipes++;
       var nat = nativeInfo(col, null, null, null, null, true);
-      // start inside the wheel (and inside the free band), at the end that leaves room for the whole drag
-      var wl = Math.max(top + 6, band.lo), wh = Math.min(bot - 6, band.hi);
-      if (wh - wl < 10) { wl = band.lo; wh = band.hi; }
+      var wl = Math.max(top + 6, 4), wh = Math.min(bot - 6, vh - 4);
+      if (wh - wl < 10) { wl = 4; wh = vh - 4; }
       var y1 = dy < 0 ? wh : wl, y2 = y1 + dy;
-      if (y2 < band.lo) y2 = band.lo; if (y2 > band.hi) y2 = band.hi;
+      if (y2 < 4) y2 = 4; if (y2 > vh - 4) y2 = vh - 4;
       dy = y2 - y1;
-      W.lastReq = -dy / sign / rowH * (W.gain || 1);    // the value change this drag is expected to cause at the current gain
+      if (Math.abs(dy) < 8) dy = dy >= 0 ? 8 : -8;
+      W.lastNom = -dy * sign / rowH; W.lastCur = cn;
       lockPage(true);
       return { ok: false, stage: "wheel", err: "wheel needs a drag", swipe: { x: cr.left + cr.width / 2, y: y1, y2: y2, dpr: nat.dpr, vx: nat.vx, vy: nat.vy, vs: nat.vs } };
     }
@@ -1054,8 +1150,34 @@
       var part = all.filter(function (x) { return textMatches(x, false) && text(x).length <= maxLen; });
       return part.length ? clickable(smallest(part)) : null;
     }
+    // "Use AMERICAN SAMOA" / "Use UNITED STATES OF AMERICA": a button whose text carries a value that changes from run to run.
+    // The step is not tied to the recorded text: take the button with the same first word(s) that names what was just entered.
+    var PREFIX = /^(use|select|choose|continue with|continue to|stay (?:on|in)|shop (?:in|on)|go to|switch to|visit)\s+\S/;
+    var recent = (p.recent || []).map(function (v) { return canon(v); }).filter(function (v) { return v.length >= 2; });
+    var dynPrefix = null;
+    labels.forEach(function (l) { var m = PREFIX.exec(l); if (m && !dynPrefix) dynPrefix = m[1]; });
+    function acronym(t) { return t.split(/\s+/).filter(function (w) { return !/^(of|the|and|de|del|la)$/.test(w); }).map(function (w) { return w[0]; }).join(""); }
+    function byDynamic() {
+      if (!dynPrefix || !recent.length) return null;
+      var cands = deepAll("a,button,[role=button],[role=link],input[type=submit],input[type=button],[onclick]").filter(function (x) {
+        if (!visible(x)) return false;
+        var t = canon(text(x)); return t.indexOf(dynPrefix + " ") === 0 && t.length <= 90;
+      });
+      var good = cands.filter(function (x) {
+        var rem = canon(text(x)).slice(dynPrefix.length).trim();
+        return recent.some(function (v) {
+          var vv = v.replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim(), rr = rem.replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim();
+          return vv && rr && (rr.indexOf(vv) >= 0 || (rr.length >= 3 && vv.indexOf(rr) >= 0) || acronym(rr) === vv.replace(/ /g, ""));
+        });
+      });
+      if (!good.length) return null;
+      good.sort(function (a, b2) { return text(a).length - text(b2).length; });
+      return good[0];
+    }
     var lenient = false;
     function find() {
+      var dyn = byDynamic();
+      if (dyn) return { el: clickable(dyn), via: "dynamic" };
       var s = bySelectors(), t = byText();
       if (s) {
         if (!labels.length || !text(s.el) || textMatches(s.el, false)) return { el: clickable(s.el), via: s.via };

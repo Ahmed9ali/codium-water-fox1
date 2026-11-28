@@ -196,7 +196,7 @@ private fun RecordingCapturePanel(steps: List<RecordedStep>, isPaused: Boolean) 
 @Composable
 private fun RecordingStepRow(step: RecordedStep) {
     var showPicker by remember { mutableStateOf(false) }
-    Row(modifier = Modifier.fillMaxWidth().height(RECORDING_ROW_HEIGHT).clickable(enabled = !step.verified) { showPicker = true }, verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier = Modifier.fillMaxWidth().height(RECORDING_ROW_HEIGHT).clickable(enabled = step.isField) { showPicker = true }, verticalAlignment = Alignment.CenterVertically) {
         Text("${step.sequenceIndex}. ${step.displayLabel}", color = DuckDuckGoTheme.colors.text.primary, fontFamily = VarelaRound, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         if (step.isField && step.fieldType.isNotBlank()) { RecordingChip(step.fieldType, compact = true) {}; Spacer(Modifier.width(6.dp)) }
         else if (step.isField && !step.verified) { RecordingChip("Assign", compact = true) { showPicker = true }; Spacer(Modifier.width(6.dp)) }
@@ -210,10 +210,24 @@ private fun RecordingStepRow(step: RecordedStep) {
 @Composable
 private fun FieldTypePickerDialog(stepId: String, onDismiss: () -> Unit) {
     Dialog(onDismissRequest = onDismiss) {
-        Column(modifier = Modifier.fillMaxWidth().heightIn(max = 400.dp).clip(RoundedCornerShape(16.dp)).background(DuckDuckGoTheme.colors.backgrounds.surface).padding(16.dp)) {
+        Column(modifier = Modifier.fillMaxWidth().heightIn(max = 560.dp).clip(RoundedCornerShape(16.dp)).background(DuckDuckGoTheme.colors.backgrounds.surface).padding(16.dp)) {
             Text("Assign field type", color = DuckDuckGoTheme.colors.text.primary, fontFamily = VarelaRound, fontSize = 16.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(10.dp))
-            Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+            // a name of your own (for fields like "Card Number" that have no type), and optionally a value typed every time
+            var customName by remember { mutableStateOf("") }
+            var customFixed by remember { mutableStateOf("") }
+            OutlinedTextField(value = customName, onValueChange = { customName = it }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                label = { Text("Custom field name", fontFamily = VarelaRound, fontSize = 12.sp) }, shape = RoundedCornerShape(12.dp))
+            Spacer(Modifier.height(6.dp))
+            OutlinedTextField(value = customFixed, onValueChange = { customFixed = it }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                label = { Text("Fixed value (blank = from My Data)", fontFamily = VarelaRound, fontSize = 12.sp) }, shape = RoundedCornerShape(12.dp))
+            Spacer(Modifier.height(8.dp))
+            DdgPrimaryButton(text = "Use custom field", onClick = { AutomationEngine.assignCustomFieldToStep(stepId, customName, customFixed); onDismiss() },
+                modifier = Modifier.fillMaxWidth(), enabled = customName.trim().any { it.isLetterOrDigit() })
+            Spacer(Modifier.height(10.dp))
+            Text("Or pick a type", color = DuckDuckGoTheme.colors.text.secondary, fontFamily = VarelaRound, fontSize = 12.sp)
+            Spacer(Modifier.height(4.dp))
+            Column(modifier = Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState())) {
                 FieldTypeMapper.assignOptions.forEach { opt ->
                     Text(opt.label, color = DuckDuckGoTheme.colors.text.primary, fontFamily = VarelaRound, fontSize = 14.sp,
                         modifier = Modifier.fillMaxWidth().clickable { AutomationEngine.assignFieldTypeToStep(stepId, opt.canonical); onDismiss() }.padding(vertical = 10.dp))

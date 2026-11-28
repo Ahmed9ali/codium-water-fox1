@@ -86,7 +86,7 @@
   };
 
   let lastTarget = null;
-  let lastPickerEl = null, lastPickerAt = 0;
+  let lastPickerEl = null, lastPickerAt = 0, lastPickerType = "", lastPickedText = "";
   let lastWheelCol = null, lastWheelAt = 0;
   const wheelSeen = new WeakMap();   // column -> time it was recorded
   let lastTime = 0;
@@ -400,7 +400,13 @@
     }
     if (type === "email") return "email";
     if (type === "tel") return "phone";
-    if (type === "password") return "password";
+    if (type === "password") {
+      // a masked box is not always a password: "Card Number", "Last 4 Digits SSN", "CVV"... have no data type of their own.
+      // Leave those UNASSIGNED so the person names them, instead of calling them password / password 2.
+      if (!/\b(password|passcode|passwd|pwd|pass\s*word)\b/.test(own) && ac.indexOf("password") === -1 &&
+          /\b(card|account|acct|ssn|social\s*security|security\s*code|cvv|cvc|cid|pin|iban|routing|passport|licen[cs]e|tax\s*id|national\s*id|id\s*number|member(?:ship)?|policy|digits|answer)\b/.test(own)) return "unknown";
+      return "password";
+    }
     if (type === "date") return "dob";
     if (/\b(user\s*name|username|user\s*id|userid|login\s*name|screen\s*name)\b/.test(own) && !/\b(e-?mail|password|phone)\b/.test(own)) return "username";
     if (freshContext === "countryCode" ||
@@ -1116,7 +1122,16 @@
       if (["country", "countryCode", "currency", "state"].indexOf(inferredType) !== -1 && !isTextField(actual)) {
         // the same picker tapped again (to close it, or to re-open it) is still ONE step
         if (lastPickerEl === actual && now - lastPickerAt < 20000) { ignore("IGNORED (" + src + "): same picker tapped again", actual); return; }
-        lastPickerEl = actual; lastPickerAt = now;
+        // a row of the list this picker just opened (same kind of field again, inside the list or right under the picker): the choice, not a new field
+        if (lastPickerEl && lastPickerEl !== actual && lastPickerType === inferredType && now - lastPickerAt < 20000 && tag !== "input" && tag !== "select" && role !== "combobox" && !actual.hasAttribute("aria-haspopup")) {
+          let below = false;
+          try { const pr = lastPickerEl.getBoundingClientRect(), ar = actual.getBoundingClientRect(); below = ar.top >= pr.top - 4 && ar.top - pr.bottom < 700; } catch (_) {}
+          if (insidePopup(actual) || below) {
+            lastPickedText = (actual.innerText || actual.textContent || "").replace(/\s+/g, " ").trim().slice(0, 60);
+            ignore("IGNORED (" + src + "): an option of the list just opened", actual); return;
+          }
+        }
+        lastPickerEl = actual; lastPickerAt = now; lastPickerType = inferredType;
       }
       // v21: "state" added so custom state/province dropdowns are Fields, not ClickNext
       const isSemanticPicker = ["country", "countryCode", "currency", "state"].indexOf(inferredType) !== -1;

@@ -568,6 +568,9 @@ object AutomationEngine {
         }
     }
 
+    /** Values this run has just entered (newest last): lets a click step find a button that names one of them. */
+    private val recentFilled = ArrayList<String>()
+
     private fun clickParams(step: RecordedStep): JSONObject {
         val labels = listOf(step.buttonLabel, step.displayLabel, step.ariaLabel)
             .map { it.trim() }
@@ -579,6 +582,7 @@ object AutomationEngine {
             put("css", plainCss(step))
             put("xpath", step.xpath)
             put("labels", JSONArray(labels))
+            put("recent", JSONArray(recentFilled.takeLast(6)))   // what this run just typed or picked: "Use <that country>" buttons
         }
     }
 
@@ -676,15 +680,15 @@ object AutomationEngine {
                 val down = MotionEvent.obtain(downTime, downTime, MotionEvent.ACTION_DOWN, x, y1, 0)
                 down.source = InputDevice.SOURCE_TOUCHSCREEN
                 webView.dispatchTouchEvent(down); down.recycle()
-                val steps = 10
+                val steps = 12
                 for (i in 1..steps) {
-                    delay(35)
+                    delay(22)
                     val yy = y1 + (y2 - y1) * i / steps
                     val mv = MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), MotionEvent.ACTION_MOVE, x, yy, 0)
                     mv.source = InputDevice.SOURCE_TOUCHSCREEN
                     webView.dispatchTouchEvent(mv); mv.recycle()
                 }
-                delay(280)   // hold still before lifting: no fling
+                delay(200)   // hold still before lifting: no fling
                 val up = MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), MotionEvent.ACTION_UP, x, y2, 0)
                 up.source = InputDevice.SOURCE_TOUCHSCREEN
                 webView.dispatchTouchEvent(up); up.recycle()
@@ -727,7 +731,7 @@ object AutomationEngine {
                 else -> false
             }
             if (!acted) break
-            delay(650)
+            delay(150)   // the page script waits for the wheel to settle itself
             res = execStep(webView, "fill", fillParams(step, value, humanize), host)
         }
 
@@ -777,6 +781,7 @@ object AutomationEngine {
         Log.d(TAG, "runScriptExecution: script=${script.name}, steps=${script.steps.size}, target=${config.targetRepeatCount}, navigateFirstCycle=$navigateFirstCycle")
 
         while (completed < config.targetRepeatCount && scope.isActive) {
+            recentFilled.clear()
             // fields of the same type on one page (two dates of birth...) each need their own value
             // The 2nd one gets its own data pool: "dob", "dob2", "dob3"...
             val needs = mutableMapOf<String, Int>()
@@ -866,8 +871,19 @@ object AutomationEngine {
                         if (!ok) {
                             lastError = res.optString("err").ifBlank { "no result from page (timeout)" }
                             Log.e(TAG, "Field step failed: $lastError")
+                        } else if (valToFill.isNotBlank()) {
+                            recentFilled.add(valToFill)
                         }
-                        ok
+                        // Old recordings hold a bogus "Country 2" taken from a row of the list that "Country" had just opened: that
+                        // row is gone after the pick, so a missing second field of the same kind right after the first is skipped.
+                        val dupOfPrevious = !ok && res.optString("err").contains("field not found") && stepIdx > 0 &&
+                            script.steps[stepIdx - 1].kind == StepKind.Field &&
+                            VaultRepository.splitOrdinal(step.fieldType).let { (b, e) -> e >= 2 && b == VaultRepository.splitOrdinal(script.steps[stepIdx - 1].fieldType).first }
+                        if (dupOfPrevious) {
+                            Log.w(TAG, "Step ${stepIdx + 1} (${step.fieldType}) not on the page: duplicate of the previous pick, skipped")
+                            lastError = ""
+                        }
+                        ok || dupOfPrevious
                     }
 
                     StepKind.Wait -> {
@@ -1584,7 +1600,7 @@ object AutomationEngine {
                 plainType == "website" -> "Website Input"
                 plainType == "company" -> "Company Input"
                 plainType == "choice" -> "Choose " + obj.optString("displayLabel", "option").replace(Regex("([a-z])([A-Z])"), "$1 $2").replace(Regex("[_-]+"), " ").trim()
-                else -> FieldTypeMapper.fieldRowLabel(plainType, obj.optString("displayLabel", ""))
+                else -> FieldTypeMapper.fieldRowLabel(plainType, obj.optString("displayLabel", "").replace(Regex("[\\s*:]+$"), "").trim())
             }
             if (ordinal in 2..9 && stepKind == StepKind.Field && plainType != "choice") {
                 rawLabel = if (rawLabel.endsWith(" Input")) rawLabel.removeSuffix(" Input") + " $ordinal Input" else "$rawLabel $ordinal"
@@ -1624,6 +1640,19 @@ object AutomationEngine {
     fun assignFieldTypeToStep(id: String, canonicalType: String) {
         if (hudMode != HudMode.Recording) return
         hudRecordedSteps = hudRecordedSteps.map { if (it.id == id) it.copy(fieldType = canonicalType, displayLabel = FieldTypeMapper.fieldRowLabel(canonicalType, it.displayLabel), verified = true) else it }
+    }
+
+    /**
+     * A field that has no data type of its own ("Card Number", "Last 4 SSN"): the person names it. The name becomes the data
+     * field to read (a field of that name in the My Data group), or [fixedValue] is typed every time when it is not blank.
+     */
+    fun assignCustomFieldToStep(id: String, name: String, fixedValue: String) {
+        if (hudMode != HudMode.Recording) return
+        val shown = sanitizeString(name.trim(), 40)
+        val key = shown.lowercase().filter { it.isLetterOrDigit() }.trimEnd { it in '2'..'9' }.ifBlank { return }
+        hudRecordedSteps = hudRecordedSteps.map {
+            if (it.id == id) it.copy(fieldType = key, displayLabel = "$shown Input", customValue = sanitizeString(fixedValue, 200), verified = true) else it
+        }
     }
 
     fun stopRecordingAndPromptSave() {
