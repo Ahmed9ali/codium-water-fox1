@@ -456,20 +456,19 @@
     }
     return { left: L, top: T, right: Math.max(R, L), bottom: Math.max(B, T), width: Math.max(R - L, 0), height: Math.max(B - T, 0) };
   }
-  // Stop the page itself from scrolling while a real finger drag is sent over a wheel or list.
-  function lockPage(on, el) {
+  // Stop the page from panning while a real finger drag is sent over a wheel: every touchmove is cancelled before the
+  // browser can use it to scroll or to hide the toolbar. The wheel's own touch handlers still receive the events.
+  function lockPage(on) {
     var L = g.__ddgLock;
     if (!on) {
-      if (L) { try { L.h.style.overflow = L.ho; L.h.style.overscrollBehavior = L.hb; L.b.style.overflow = L.bo; L.b.style.overscrollBehavior = L.bb; if (L.el) L.el.style.touchAction = L.ta; } catch (_) {} g.__ddgLock = null; }
+      if (L) { try { L.doc.removeEventListener("touchmove", L.fn, { capture: true }); } catch (_) {} clearTimeout(L.t); g.__ddgLock = null; }
       return;
     }
     if (L) return;
-    var h = document.documentElement, b = document.body;
-    if (!h || !b) return;
-    g.__ddgLock = { h: h, b: b, ho: h.style.overflow, hb: h.style.overscrollBehavior, bo: b.style.overflow, bb: b.style.overscrollBehavior, el: el || null, ta: el ? el.style.touchAction : "" };
-    h.style.overflow = "hidden"; h.style.overscrollBehavior = "none"; b.style.overflow = "hidden"; b.style.overscrollBehavior = "none";
-    if (el) el.style.touchAction = "none";
-    setTimeout(function () { lockPage(false); }, 9000);   // never leave a page frozen
+    var fn = function (ev) { if (ev.cancelable) ev.preventDefault(); };
+    var doc = document;
+    doc.addEventListener("touchmove", fn, { capture: true, passive: false });
+    g.__ddgLock = { doc: doc, fn: fn, t: setTimeout(function () { lockPage(false); }, 9000) };   // never leave a page frozen
   }
 
   function nativeInfo(found, trigger, kind, label, p, noScroll) {
@@ -511,7 +510,9 @@
 
   // Look for the wanted option in the list that is open NOW (trigger may be null: list rendered elsewhere).
   async function findInOpenList(p, trigger) {
-    function notTrigger(o) { return !trigger || (o !== trigger && !trigger.contains(o)); }
+    // a trigger that is only a small button hides its own children; one that wraps the whole widget (input + dropdown) must not hide the rows
+    var trigSmall = !!trigger && text(trigger).length <= 24;
+    function notTrigger(o) { return !trigger || (o !== trigger && !(trigSmall && trigger.contains(o))); }
     var isYear = p.fieldType === "dobyear";
     function scan() {
       var opts = findOptions().filter(notTrigger);
@@ -526,6 +527,7 @@
     for (var i = 0; i < 160 && !found; i++) {
       opts = scan();
       found = pickOption(opts, p);
+      g.__ddgSeen = opts.slice(0, 6).map(function (o) { return text(o).slice(0, 18); }).join(" | ");
       if (found) break;
       var sc = listScroller(opts, trigger);
       if (!sc) {
@@ -566,7 +568,8 @@
     var band = safeBand();
     var rows = (opts || []).filter(function (o) {
       var t = text(o); if (!t || t.length > 60) return false;
-      var r = visibleRect(o); return r.height > 8 && r.height < 120 && r.width > 0;
+      var r = visibleRect(o); if (!(r.height > 8 && r.height < 120 && r.width > 0)) return false;
+      var cy = r.top + r.height / 2; return cy >= band.lo && cy <= band.hi;
     });
     if (rows.length < 3) return null;
     // the column of rows that has the most members
@@ -574,19 +577,22 @@
     rows.forEach(function (o) { var r = o.getBoundingClientRect(), k = Math.round((r.left + r.width / 2) / 60); (cols[k] = cols[k] || []).push(o); });
     var best = null; Object.keys(cols).forEach(function (k) { if (!best || cols[k].length > best.length) best = cols[k]; });
     var ys = best.map(function (o) { var r = o.getBoundingClientRect(); return r.top + r.height / 2; }).sort(function (a, b) { return a - b; });
+    var rowH = best.reduce(function (a, o) { return a + o.getBoundingClientRect().height; }, 0) / best.length;
     var first = best[0], fr = first.getBoundingClientRect();
-    var sig = text(best[0]) + "|" + text(best[best.length - 1]);
+    var sig = text(best[0]) + "|" + text(best[best.length - 1]) + "|" + best.length;
     var W = g.__ddgScrollSwipe = g.__ddgScrollSwipe && g.__ddgScrollSwipe.want === p.wanted ? g.__ddgScrollSwipe : { want: p.wanted, n: 0, sig: "", same: 0 };
     W.n++; if (W.sig === sig) W.same++; else W.same = 0; W.sig = sig;
-    if (W.n > 40 || W.same >= 3) { g.__ddgScrollSwipe = null; lockPage(false); return null; }
-    // drag only inside the free band and inside the list's own visible window
-    var win = visibleRect(scrollParent(first) || first.parentElement || first);
-    var lo = Math.max(band.lo, win.top + 6), hi = Math.min(band.hi, win.bottom - 6);
-    if (hi - lo < 80) { lo = band.lo; hi = band.hi; }
-    var yStart = Math.min(hi, Math.max(ys[ys.length - 1], lo + 80)), yEnd = Math.max(lo, yStart - (hi - lo) * 0.85);
-    lockPage(true);
+    if (W.n > 60 || W.same >= 4) { g.__ddgScrollSwipe = null; return null; }
+    // Move by about 70% of the rows that are on screen so no row is skipped (a lazily rendered list only holds the rows
+    // near the window). Start on the lowest visible row and stay inside the band the HUD leaves free.
+    var span = ys[ys.length - 1] - ys[0] + rowH;
+    var dist = Math.max(rowH * 2, span * 0.7);
+    var yStart = Math.min(ys[ys.length - 1], band.hi), yEnd = yStart - dist;
+    if (yEnd < band.lo) { yEnd = band.lo; }
+    // a list that did not move last time: grab it somewhere else
+    var fx = [0.5, 0.25, 0.75, 0.4][W.same % 4];
     var vv = window.visualViewport;
-    return { x: fr.left + fr.width / 2, y: yStart, y2: yEnd, dpr: window.devicePixelRatio || 1, vx: vv ? vv.offsetLeft : 0, vy: vv ? vv.offsetTop : 0, vs: vv ? vv.scale : 1 };
+    return { x: fr.left + fr.width * fx, y: yStart, y2: yEnd, dpr: window.devicePixelRatio || 1, vx: vv ? vv.offsetLeft : 0, vy: vv ? vv.offsetTop : 0, vs: vv ? vv.scale : 1 };
   }
 
   async function clickOption(found, trigger, p) {
@@ -640,9 +646,9 @@
       if (!p.skipOpen) {
         // The page may ignore synthetic clicks on the trigger (list never opened): ask the engine for a real tap on it.
         try { trigger.scrollIntoView({ block: "center", inline: "nearest" }); await sleep(150); } catch (_) {}
-        return { ok: false, stage: "open", native: nativeInfo(trigger), err: "opened custom selector but no matching option found: " + wanted };
+        return { ok: false, stage: "open", native: nativeInfo(trigger), err: "opened custom selector but no matching option found: " + wanted + " [seen: " + (g.__ddgSeen || "nothing") + "]" };
       }
-      return { ok: false, err: "opened custom selector but no matching option found: " + wanted };
+      return { ok: false, err: "opened custom selector but no matching option found: " + wanted + " [seen: " + (g.__ddgSeen || "nothing") + "]" };
     }
     return await clickOption(found, trigger, p);
   }
@@ -788,11 +794,43 @@
     }
     return st;
   }
+  // Inject a finger drag from page script (touch, then pointer, then mouse events): any distance, fast, no real touch, no HUD, no page scroll.
+  function fireDrag(col, fam, dy) {
+    var r = visibleRect(col), x = r.left + r.width / 2, y0 = (r.top + r.bottom) / 2;
+    if (!(r.height > 0)) { var cr0 = col.getBoundingClientRect(); x = cr0.left + cr0.width / 2; y0 = cr0.top + cr0.height / 2; }
+    var tgt = document.elementFromPoint(x, y0); if (!tgt || !(col.contains(tgt) || tgt.contains(col))) tgt = col;
+    var w = tgt.ownerDocument.defaultView, n = Math.max(8, Math.min(60, Math.ceil(Math.abs(dy) / 18)));
+    function ev(type, y) {
+      var o = { bubbles: true, cancelable: true, clientX: x, clientY: y, screenX: x, screenY: y, view: w };
+      try {
+        if (fam === "touch") {
+          var t = new w.Touch({ identifier: 7, target: tgt, clientX: x, clientY: y, pageX: x + w.pageXOffset, pageY: y + w.pageYOffset, screenX: x, screenY: y });
+          var list = type === "touchend" ? [] : [t];
+          return new w.TouchEvent(type, { bubbles: true, cancelable: true, touches: list, targetTouches: list, changedTouches: [t], view: w });
+        }
+        if (fam === "pointer") { o.pointerId = 7; o.pointerType = "touch"; o.isPrimary = true; o.buttons = type === "pointerup" ? 0 : 1; o.pressure = 0.5; return new w.PointerEvent(type, o); }
+        o.buttons = type === "mouseup" ? 0 : 1; return new w.MouseEvent(type, o);
+      } catch (_) { return null; }
+    }
+    var names = fam === "touch" ? ["touchstart", "touchmove", "touchend"] : fam === "pointer" ? ["pointerdown", "pointermove", "pointerup"] : ["mousedown", "mousemove", "mouseup"];
+    var e0 = ev(names[0], y0); if (!e0) return Promise.resolve(false);
+    tgt.dispatchEvent(e0);
+    return (async function () {
+      for (var i = 1; i <= n; i++) {
+        var em = ev(names[1], y0 + dy * i / n); if (!em) return false;
+        (fam === "mouse" ? w : tgt).dispatchEvent(em); await sleep(14);
+      }
+      await sleep(160);   // hold still before lifting: no fling
+      var eu = ev(names[2], y0 + dy); if (eu) (fam === "mouse" ? w : tgt).dispatchEvent(eu);
+      return true;
+    })();
+  }
+
   async function chooseWheel(col, p) {
     var dp = datePart(p);
     if (!g.__ddgWheel || g.__ddgWheel.col !== col) g.__ddgWheel = { col: col, lastCenter: null, stuck: 0, synthDead: false, flip: false, swipes: 0, lastDist: null, gain: 1, lastReq: null, lastCur: null, sign: 0, rowH: 0, noMove: 0, rounds: 0, okHits: 0 };
     var W = g.__ddgWheel;
-    for (var it = 0; it < 80; it++) {
+    for (var it = 0; it < 120; it++) {
       var s = await settledState(col, dp.kind, W);
       // the wheel's real window: its list is often taller than what its clipping parent shows
       var cr = visibleRect(col), band = safeBand();
@@ -829,11 +867,11 @@
       if (W.lastReq !== null && W.lastCur !== null) {
         var moved = cn - W.lastCur;
         if (moved === 0) W.noMove++;
-        else { W.noMove = 0; var gn = moved / W.lastReq; if (Math.abs(gn) > 0.05) W.gain = Math.max(-25, Math.min(25, gn)); }
+        else { W.noMove = 0; var gn = moved / W.lastReq; if (gn > 0.05) W.gain = Math.max(-25, Math.min(25, gn)); }
       }
       if (W.lastCenter === cn) W.stuck++; else W.stuck = 0;
       W.lastCenter = cn;
-      if (W.noMove >= 5 || W.rounds > 60) { g.__ddgWheel = null; return { ok: false, err: "the " + dp.kind + " wheel would not move to " + p.wanted + " (stuck on " + cn + ")" }; }
+      if (W.noMove >= 5 || W.rounds > 90) { g.__ddgWheel = null; return { ok: false, err: "the " + dp.kind + " wheel would not move to " + p.wanted + " (stuck on " + cn + ")" }; }
 
       // first try plain taps on the target row (cheap), exactly as before
       if (!W.synthDead && W.swipes === 0 && s.items.length >= 3 && s.center) {
@@ -851,20 +889,41 @@
       }
       // real drag: how many rows to move, corrected by the learned gain
       var sign = W.sign || 1, rowH = W.rowH || (bot - top) / 5 || 40;
+      // 1st choice: inject the whole drag from script. Falls back to a real touch when the page ignores it.
+      W.fams = W.fams || ["touch", "pointer", "mouse"];
+      if (W.fams.length) {
+        if (W.jsFrom !== undefined) {
+          if (cn === W.jsFrom) { if (++W.jsDead >= 2) { W.fams.shift(); W.jsDead = 0; W.jsFrom = undefined; W.gain = 1; W.noMove = 0; W.lastReq = null; continue; } }
+          else W.jsDead = 0;
+        }
+        W.jsDead = W.jsDead || 0;
+        var dyJ = -(need / (W.gain || 1)) * sign * rowH;
+        if (Math.abs(dyJ) > 3000) dyJ = dyJ > 0 ? 3000 : -3000;
+        if (Math.abs(dyJ) < 12) dyJ = dyJ >= 0 ? 12 : -12;
+        W.jsFrom = cn; W.lastReq = need; W.lastCur = cn;
+        await fireDrag(col, W.fams[0], dyJ);
+        await sleep(300);
+        continue;
+      }
       var reqVal = need / (W.gain || 1);
       if (W.noMove > 0) reqVal *= Math.pow(1.7, W.noMove);
       var dy = -reqVal * sign * rowH;               // finger moves up when the wanted value lies further down the list
-      var maxTravel = Math.max(rowH, (bot - top) * 0.8);
+      var maxTravel = Math.max(rowH, (band.hi - band.lo) * 0.85);   // the finger may leave the wheel: its handlers keep tracking
       var minTravel = 26;
       if (Math.abs(dy) > maxTravel) dy = dy > 0 ? maxTravel : -maxTravel;
       if (Math.abs(dy) < minTravel) dy = dy > 0 ? minTravel : -minTravel;
-      W.lastReq = -dy / sign / rowH * (W.gain || 1);    // the value change this drag is expected to cause at the current gain
       W.lastCur = cn;
       W.swipes++;
-      var mid = (top + bot) / 2, vv = col.ownerDocument.defaultView.visualViewport;
       var nat = nativeInfo(col, null, null, null, null, true);
-      lockPage(true, col);
-      return { ok: false, stage: "wheel", err: "wheel needs a drag", swipe: { x: cr.left + cr.width / 2, y: mid - dy / 2, y2: mid + dy / 2, dpr: nat.dpr, vx: nat.vx, vy: nat.vy, vs: nat.vs } };
+      // start inside the wheel (and inside the free band), at the end that leaves room for the whole drag
+      var wl = Math.max(top + 6, band.lo), wh = Math.min(bot - 6, band.hi);
+      if (wh - wl < 10) { wl = band.lo; wh = band.hi; }
+      var y1 = dy < 0 ? wh : wl, y2 = y1 + dy;
+      if (y2 < band.lo) y2 = band.lo; if (y2 > band.hi) y2 = band.hi;
+      dy = y2 - y1;
+      W.lastReq = -dy / sign / rowH * (W.gain || 1);    // the value change this drag is expected to cause at the current gain
+      lockPage(true);
+      return { ok: false, stage: "wheel", err: "wheel needs a drag", swipe: { x: cr.left + cr.width / 2, y: y1, y2: y2, dpr: nat.dpr, vx: nat.vx, vy: nat.vy, vs: nat.vs } };
     }
     g.__ddgWheel = null;
     return { ok: false, err: "the wheel never reached " + p.wanted };
