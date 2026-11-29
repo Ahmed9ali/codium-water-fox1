@@ -1,5 +1,10 @@
 /*
- * Automation Recorder v28
+ * Automation Recorder v31
+ *
+ * v31: tap-vs-swipe is decided by the FINGER only (moved > MOVE_PX, lifted far away, or browser took over the pan).
+ *      Page / element scrolling never cancels a tap by itself, so auto carousels, marquees, scroll-linked pages and
+ *      iframes cannot swallow real taps. No fling guard, no click drop. A near-miss tap (finger moved 12-30 px)
+ *      shows a grey "Skipped" toast; a clear swipe stays quiet.
  *
  * v23: records inside iframes. The recorder now runs in every frame (document-start script), a child frame posts each
  *      captured tap to the top page with postMessage, the top page queues it for Kotlin and sends the result back so the
@@ -23,7 +28,7 @@
 (function () {
   "use strict";
   const g = globalThis;
-  const VERSION = "v28";
+  const VERSION = "v31";
   const DEBUG = true;
 
   function log() {
@@ -68,7 +73,7 @@
     }
   } catch (_) {}
 
-  const CFG = { TOASTS: true, OUTBOX_MAX: 200, PUMP_MS: 300, TAP_MAX_MS: 800, MOVE_PX: 30, POINTER_SCAN_DEPTH: 6 };
+  const CFG = { TOASTS: true, OUTBOX_MAX: 200, PUMP_MS: 300, TAP_MAX_MS: 800, MOVE_PX: 12, SCROLL_DRIFT_PX: 4, SCROLL_MIN_PX: 8, POINTER_SCAN_DEPTH: 6 };
 
   // ---- re-injection: only skip when we are really bound to THIS document ----
   const prev = g.__ddgRecorderState;
@@ -1314,6 +1319,33 @@
   }
 
   let tX = 0, tY = 0, tT = 0, tMoved = false;
+  // v31: only the FINGER decides whether a touch was a swipe. Scrolling of the page or of any element never cancels a tap
+  // by itself (auto carousels, marquees, scroll-linked pages). The one scroll check left: the finger drifted a little AND
+  // the page itself scrolled under it (a slow swipe whose touchmove events were never delivered).
+  const G = { y: 0, x: 0, max: 0, reported: false };
+  function gestureBegin() {
+    G.max = 0; G.reported = false;
+    try { G.y = window.pageYOffset || 0; G.x = window.pageXOffset || 0; } catch (_) { G.y = 0; G.x = 0; }
+  }
+  function fingerAt(x, y) {
+    const d = Math.max(Math.abs(x - tX), Math.abs(y - tY));
+    if (d > G.max) G.max = d;
+    return d;
+  }
+  function isSwipe() {
+    if (tMoved || G.max > CFG.MOVE_PX) return true;
+    if (G.max < CFG.SCROLL_DRIFT_PX) return false;
+    try {
+      return Math.abs((window.pageYOffset || 0) - G.y) >= CFG.SCROLL_MIN_PX || Math.abs((window.pageXOffset || 0) - G.x) >= CFG.SCROLL_MIN_PX;
+    } catch (_) { return false; }
+  }
+  function skipSwipe(e, src) {
+    if (G.reported) return;
+    G.reported = true;
+    const msg = "IGNORED (" + src + "): scroll/swipe, finger moved " + Math.round(G.max) + "px";
+    if (G.max <= CFG.MOVE_PX * 2.5) ignore(msg, e && e.target);   // a near-miss tap: tell the person why nothing was recorded
+    else log(msg);                                                 // a clear swipe: stay quiet
+  }
   let canaryHit = false;
 
   function bindListeners() {
@@ -1322,36 +1354,44 @@
 
     on("touchstart", track("touchstart", function (e) {
       if (e.touches && e.touches.length === 1) {
-        tX = e.touches[0].clientX; tY = e.touches[0].clientY; tT = Date.now(); tMoved = false;
+        tX = e.touches[0].clientX; tY = e.touches[0].clientY; tT = Date.now(); tMoved = false; gestureBegin();
       }
       suppressKeyboard(e, false);
     }), passiveCap);
 
     on("pointerdown", track("pointerdown", function (e) {
       lastTap.t = Date.now(); lastTap.x = e.clientX; lastTap.y = e.clientY;
-      if (e.pointerType === "touch") { tX = e.clientX; tY = e.clientY; tT = Date.now(); tMoved = false; }
+      if (e.pointerType === "touch") { tX = e.clientX; tY = e.clientY; tT = Date.now(); tMoved = false; gestureBegin(); }
       suppressKeyboard(e, false);
     }), cap);
 
     on("touchmove", track("touchmove", function (e) {
       if (e.touches && e.touches.length === 1) {
-        if (Math.abs(e.touches[0].clientX - tX) > CFG.MOVE_PX || Math.abs(e.touches[0].clientY - tY) > CFG.MOVE_PX) tMoved = true;
+        if (fingerAt(e.touches[0].clientX, e.touches[0].clientY) > CFG.MOVE_PX) tMoved = true;
       }
     }), passiveCap);
 
-    on("pointercancel", function (e) { if (e.pointerType === "touch") tMoved = true; }, cap);
+    on("pointermove", function (e) {
+      if (e.pointerType === "touch" && e.isPrimary) { if (fingerAt(e.clientX, e.clientY) > CFG.MOVE_PX) tMoved = true; }
+    }, passiveCap);
+
+    on("pointercancel", function (e) { if (e.pointerType === "touch") { tMoved = true; G.max = Math.max(G.max, CFG.MOVE_PX * 3); } }, cap);   // the browser took over the pan: a real scroll
     on("touchcancel", function () { tT = 0; tMoved = false; }, passiveCap);
 
     on("touchend", track("touchend", function (e) {
       const moved = tMoved, elapsed = tT ? Date.now() - tT : 0;
       tT = 0;
-      if (e.changedTouches && e.changedTouches.length === 1 && !moved && elapsed < CFG.TAP_MAX_MS) processEvent(e, "touchend");
-      else if (moved) log("IGNORED (touchend): scroll/swipe");
+      const ct0 = e.changedTouches && e.changedTouches[0];
+      if (ct0) fingerAt(ct0.clientX, ct0.clientY);   // the finger ended far from where it started
+      const swipe = moved || isSwipe();
+      if (e.changedTouches && e.changedTouches.length === 1 && !swipe && elapsed < CFG.TAP_MAX_MS) processEvent(e, "touchend");
+      else if (swipe) skipSwipe(e, "touchend");
     }), passiveCap);
 
     on("pointerup", track("pointerup", function (e) {
       if (e.pointerType !== "touch") return;
-      if (tMoved) return;
+      fingerAt(e.clientX, e.clientY);   // lifted far from where it went down: a swipe
+      if (tMoved || isSwipe()) { skipSwipe(e, "pointerup"); return; }
       processEvent(e, "pointerup");
     }), cap);
 

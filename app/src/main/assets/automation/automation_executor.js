@@ -48,7 +48,7 @@
   function canon(s) {
     var t = String(s == null ? "" : s);
     try { t = t.normalize("NFKD"); } catch (_) {}
-    return t.replace(/[̀-ͯ​-‏⁠﻿]/g, "").toLowerCase().replace(/[\s ]+/g, " ").trim();
+    return t.replace(/[̀-ͯ​-‏⁠﻿]/g, "").toLowerCase().replace(/[\s ]+/g, " ").trim();
   }
   // Digits of an option label that can be a dial code: "+853", "中国澳门 853", "India (+91)". More than 2 numbers means
   // the element is a container of many rows, never a single option.
@@ -1418,6 +1418,27 @@
     }
     try {
       var el = hit.el;
+      // A radio / checkbox choice (Bootstrap "custom-control": hidden <input> + drawn circle on its <label>): click the LABEL
+      // (what a finger hits), never the wrapper div that merely contains the text. A disabled choice is waited for just
+      // before the click (see below), not rejected here.
+      var choiceIn = null, choiceName = "";
+      try {
+        var ins = el.tagName === "INPUT" ? [el] : Array.prototype.slice.call(el.querySelectorAll ? el.querySelectorAll("input[type=radio],input[type=checkbox]") : []);
+        ins = ins.filter(function (x) { var t = lower(x.type); return t === "radio" || t === "checkbox"; });
+        if (ins.length > 1 && labels.length) {
+          var ml = ins.filter(function (x) { var lb = (x.labels && x.labels[0]) || x.closest("label"); return lb && textMatches(lb, true); });
+          if (ml.length) ins = ml;
+        }
+        if (ins.length === 1 && (el.tagName === "INPUT" || text(el).length <= 60 || labels.length)) {
+          var rin = ins[0], lab0 = (rin.labels && rin.labels[0]) || rin.closest("label");
+          // a wrapper that also holds its own button / select / link (outside the choice's label) is something else: leave it alone
+          var others = el.tagName === "INPUT" ? [] : Array.prototype.filter.call(el.querySelectorAll("button,select,[role=button],a[href]"), function (q) { return !(lab0 && lab0.contains(q)); });
+          if (!others.length) {
+            choiceIn = rin; choiceName = lab0 ? text(lab0) : rin.value;
+            el = lab0 && visible(lab0) ? lab0 : (visible(rin) ? rin : el);
+          }
+        }
+      } catch (_) {}
       // the element that really carries the label (a wrapper's centre can sit on some other button)
       if (labels.length && text(el).length > Math.max.apply(null, labels.map(function (l) { return l.length; })) + 30) {
         var inner = deepAll("a,button,span,div,p,li,[role=button],[role=link]").filter(function (x) {
@@ -1430,6 +1451,19 @@
       if (el.tagName === "A" && el.target === "_blank") el.target = "_self";
       window.__ddgNavMark = true;
       try { el.focus(); } catch (_) {}
+      // check enabled / disabled AT CLICK TIME (the fields were just filled, the page may still be enabling the control)
+      if (choiceIn) {
+        var cw = Date.now();
+        while (choiceIn.disabled && Date.now() - cw < 4000) await sleep(200);
+        if (choiceIn.disabled) return J({ ok: false, err: 'the choice "' + choiceName + '" is still disabled after 4 s' });
+      } else {
+        var isOff = function () { return !!(el.disabled || el.getAttribute("aria-disabled") === "true"); };
+        if (isOff()) {
+          var bw = Date.now();
+          while (isOff() && Date.now() - bw < 3000) await sleep(200);
+          // still disabled after 3 s: click anyway, exactly as before
+        }
+      }
       // v29: watch the page for a reaction, so the engine can tap for real when the page ignored the dispatched click
       var chk = { el: el, href: location.href, muts: 0, mo: null, root: null };
       try {
