@@ -136,24 +136,73 @@
     var labs = el.labels ? Array.prototype.slice.call(el.labels) : [];
     return labs.some(visible) || visible(el.parentElement) || (el.parentElement && visible(el.parentElement.parentElement));
   }
-  function isChecked(el) {
-    if (typeof el.checked === "boolean" && lower(el.tagName) === "input") return el.checked;
-    var a = el.getAttribute("aria-checked");
-    return a === "true";
+  // The real state of a tick box, wherever the page keeps it: the <input>, aria-checked, or a "checked" class.
+  // Returns true / false, or null when nothing on the page says.
+  function boxInput(el) {
+    function isCb(n) { return n && n.nodeType === 1 && lower(n.tagName) === "input" && (lower(n.type) === "checkbox" || lower(n.type) === "radio"); }
+    if (isCb(el)) return el;
+    var lab = el.closest ? el.closest("label") : null;
+    var c = [lab && lab.control, el.labels && el.labels[0] && el.labels[0].control];
+    var scopes = [el, lab, el.parentElement, el.parentElement && el.parentElement.parentElement];
+    for (var i = 0; i < scopes.length; i++) if (scopes[i] && scopes[i].querySelector) { try { c.push(scopes[i].querySelector("input[type=checkbox],input[type=radio]")); } catch (_) {} }
+    for (var k = 0; k < c.length; k++) if (isCb(c[k])) return c[k];
+    return null;
+  }
+  function stateOf(el) {
+    var inp = boxInput(el);
+    if (inp) return inp.checked;
+    var n = el, d = 0;
+    while (n && n.nodeType === 1 && d < 4) {
+      var a = n.getAttribute("aria-checked");
+      if (a === "true" || a === "mixed") return true;
+      if (a === "false") return false;
+      n = n.parentElement; d++;
+    }
+    var q = el.querySelector && el.querySelector("[aria-checked]");
+    if (q) return q.getAttribute("aria-checked") === "true";
+    var scopes = [el, el.parentElement];
+    for (var i = 0; i < scopes.length; i++) {
+      var sc = scopes[i]; if (!sc) continue;
+      var all = [sc].concat(Array.prototype.slice.call(sc.querySelectorAll ? sc.querySelectorAll("*") : [], 0, 12));
+      for (var j = 0; j < all.length; j++) {
+        var cl = " " + lower(typeof all[j].className === "string" ? all[j].className : (all[j].getAttribute("class") || "")).replace(/[_-]+/g, " ") + " ";
+        if (/ (un|not )checked /.test(cl)) return false;
+        if (/ (checked|is checked|selected|ticked) /.test(cl)) return true;
+      }
+    }
+    return null;
+  }
+  function isChecked(el) { return stateOf(el) === true; }
+  // a cheap fingerprint of whatever the page redraws when the box flips (used when no state can be read)
+  function checkSig(el) {
+    var w = (el.closest && el.closest("label")) || el.parentElement || el, inp = boxInput(el);
+    var h = 0, t = (w.outerHTML || "").slice(0, 1500);
+    for (var i = 0; i < t.length; i++) h = (h * 31 + t.charCodeAt(i)) | 0;
+    return h + ":" + (inp ? inp.checked : "") + ":" + stateOf(el);
+  }
+  function checkDone(el, want, s0) {
+    var st = stateOf(el);
+    return st !== null ? st === want : checkSig(el) !== s0;
   }
   async function setChecked(el, want, p) {
-    if (isChecked(el) === want) return { ok: true, via: "already set" };
-    var targets = [el];
+    var s0 = checkSig(el);
+    if (stateOf(el) === want) return { ok: true, via: "already set" };
+    var inp = boxInput(el);
+    var targets = [];
+    if (inp) targets.push(inp);
+    targets.push(el);
     if (el.labels && el.labels[0]) targets.push(el.labels[0]);
+    var lab = el.closest ? el.closest("label") : null;
+    if (lab) targets.push(lab);
     if (el.parentElement) targets.push(el.parentElement);
     for (var i = 0; i < targets.length; i++) {
-      try { if (i === 0 && lower(el.tagName) === "input") el.click(); else synthClick(targets[i]); } catch (_) {}
+      try { if (lower(targets[i].tagName) === "input") targets[i].click(); else synthClick(targets[i]); } catch (_) {}
       await sleep(300);
-      if (isChecked(el) === want) return { ok: true };
+      if (checkDone(el, want, s0)) return { ok: true };
     }
     // the page ignores dispatched clicks: ask the engine for a real tap on the visible box
     var vis = [el.labels && el.labels[0], el.parentElement, el].filter(function (x) { return x && visible(x); })[0] || el;
-    g.__ddgPick = { check: el, want: want, label: "checkbox" };
+    g.__ddgPick = { check: el, want: want, s0: s0, label: "checkbox" };
     var ni = nativeInfo(visible(el) && el.getBoundingClientRect().width >= 8 ? el : vis);
     var tp = checkTapPoint(el, vis);
     if (tp) { ni.x = tp.x; ni.y = tp.y; }
@@ -468,7 +517,7 @@
   // the box that holds a row and its sibling rows
   function listBoxOf(row) {
     var n = row && (row.parentElement || row.parentNode);
-    for (var i = 0; n && i < 4; i++, n = n.parentElement || n.parentNode || n.host) if (n.children && n.children.length >= 3) return n;
+    for (var i = 0; n && i < 4; i++, n = n.parentElement || n.parentNode || n.host) if (n.children && n.children.length >= 3 && Array.prototype.filter.call(n.children, function (c) { return c.tagName !== "INPUT" && text(c); }).length >= 3) return n;   // rows, not the two spans + radio of ONE row
     return null;
   }
   function settled(p, found, box, sig0) {
@@ -591,6 +640,50 @@
   }
   function within(a, b) { for (var n = b; n; n = n.parentNode || n.host) if (n === a) return true; return false; }
 
+  // The open list is the TOPMOST overlay (dialog / modal / fixed panel) under the middle of the screen. Options are searched
+  // inside it only: the page behind a full-screen list holds rows of its own ("Back", headings...) that must never be taken.
+  function overlayRoot(trigger) {
+    try {
+      var vw = window.innerWidth || 400, vh = window.innerHeight || 800, cand = [];
+      [[0.5, 0.3], [0.5, 0.5], [0.5, 0.7], [0.3, 0.5], [0.7, 0.5], [0.5, 0.2]].forEach(function (pt) {
+        var e = deepPoint(vw * pt[0], vh * pt[1]);
+        for (var n = e, d = 0; n && n.nodeType === 1 && d < 40; n = n.parentNode || n.host, d++) {
+          if (n === document.body || n === document.documentElement) break;
+          var cs = getComputedStyle(n), r = n.getBoundingClientRect(), role = lower(n.getAttribute && n.getAttribute("role"));
+          var lay = cs.position === "fixed" || cs.position === "absolute" || cs.position === "sticky" || n.tagName === "DIALOG" ||
+            /dialog|listbox|alertdialog|menu/.test(role) || n.getAttribute("aria-modal") === "true" || cs.zIndex !== "auto" && +cs.zIndex > 0;
+          if (lay && r.width * r.height >= 0.3 * vw * vh && cand.indexOf(n) < 0) cand.push(n);
+        }
+      });
+      // the innermost layer that holds at least 3 rows of text and is not the page the trigger sits in
+      cand.sort(function (a, b) { return within(a, b) ? -1 : within(b, a) ? 1 : 0; });
+      for (var i = 0; i < cand.length; i++) {
+        var c = cand[i];
+        if (trigger && within(c, trigger) && !(c.tagName === "DIALOG" || /dialog|listbox/.test(lower(c.getAttribute("role"))))) continue;
+        if (rowsIn(c).length >= 3) return c;
+      }
+    } catch (_) {}
+    return null;
+  }
+  // the row elements of a layer: the biggest element that holds exactly one short line of text (looking inside shadow trees)
+  function rowsIn(root) {
+    var out = [];
+    (function walk(n, depth) {
+      if (depth > 40 || !n) return;
+      var kids = n.children ? Array.prototype.slice.call(n.children) : [];
+      if (n.shadowRoot) kids = kids.concat(Array.prototype.slice.call(n.shadowRoot.children));
+      kids.forEach(function (k) {
+        var t = (k.textContent || "").replace(/\s+/g, " ").trim();
+        if (t && t.length <= 60 && visible(k)) {
+          var pt = ((k.parentNode && k.parentNode.textContent) || "").replace(/\s+/g, " ").trim();
+          if (pt !== t) { out.push(k); return; }   // a row: its parent holds more than this
+        }
+        walk(k, depth + 1);
+      });
+    })(root, 0);
+    return out;
+  }
+
   async function findInOpenList(p, trigger, scanOnly) {
     // a trigger that is only a small button hides its own children; one that wraps the whole widget (input + dropdown) must not hide the rows
     var trigSmall = !!trigger && text(trigger).length <= 24;
@@ -601,6 +694,14 @@
       if (isYear || (trigger && trigger.matches && trigger.matches(".choose_value,[data-type=fydeos_select]"))) {
         opts = opts.concat(deepAll("li,button,[role=option],div,span").filter(function (n) { return visible(n) && /^\d{4}$/.test(text(n)) && notTrigger(n); }));
       }
+      var root = overlayRoot(trigger);
+      if (root) {
+        var inside = opts.filter(function (o) { return within(root, o); });
+        rowsIn(root).forEach(function (r) { if (inside.indexOf(r) < 0 && notTrigger(r)) inside.push(r); });
+        g.__ddgRoot = root;
+        return inside;
+      }
+      g.__ddgRoot = null;
       return opts;
     }
     var found = null, opts = [];
@@ -615,6 +716,7 @@
       g.__ddgSeen = (tops.length ? tops : opts).slice(0, 6).map(function (o) { return text(o).slice(0, 18); }).join(" | ");
       if (found || scanOnly) break;   // scanOnly: the list is not open yet, so there is nothing to scroll (never scroll the page)
       var sc = listScroller(tops.length >= 3 ? tops : opts, trigger);
+      if (sc && g.__ddgRoot && !within(g.__ddgRoot, sc)) sc = null;   // never the page behind the list
       if (!sc) {
         // no scroll box found: ask the browser to bring the last row into view, then give up to a real drag
         // (never scrollIntoView here: it scrolls the whole page instead of the list)
@@ -768,7 +870,31 @@
     var pk = g.__ddgPick;
     if (!pk) return J({ ok: false, err: "nothing to verify" });
     await sleep(300);
-    if (pk.check) return isChecked(pk.check) === pk.want ? J({ ok: true, via: "real tap" }) : J({ ok: false, err: "a real tap did not change the checkbox" });
+    if (pk.check) {
+      var ce = pk.check;
+      // the page may redraw a moment later: read the state up to 3 times
+      for (var r = 0; r < 3; r++) {
+        if (checkDone(ce, pk.want, pk.s0)) return J({ ok: true, via: "real tap" });
+        await sleep(400);
+      }
+      // last resorts: click the input / label, then set it directly and fire the events
+      var inp2 = boxInput(ce), lab2 = (ce.labels && ce.labels[0]) || (ce.closest && ce.closest("label"));
+      try { if (inp2) inp2.click(); } catch (_) {}
+      await sleep(250);
+      if (checkDone(ce, pk.want, pk.s0)) return J({ ok: true, via: "input click" });
+      try { if (lab2) synthClick(lab2); } catch (_) {}
+      await sleep(250);
+      if (checkDone(ce, pk.want, pk.s0)) return J({ ok: true, via: "label click" });
+      try {
+        if (inp2) {
+          inp2.checked = pk.want;
+          ["input", "click", "change"].forEach(function (t) { try { inp2.dispatchEvent(new Event(t, { bubbles: true, cancelable: true })); } catch (_) {} });
+        }
+      } catch (_) {}
+      await sleep(250);
+      if (checkDone(ce, pk.want, pk.s0) || (inp2 && inp2.checked === pk.want)) return J({ ok: true, via: "set checked" });
+      return J({ ok: false, err: "a real tap did not change the checkbox" });
+    }
     if (settled(pk.p, pk.found, pk.box, pk.sig0)) return J({ ok: true, via: "real tap" });
     var live = findElement(pk.p);
     return J({ ok: false, err: 'a real tap on "' + pk.label + '" did not change the field (it shows "' + (live ? text(live).slice(0, 20) : "?") + '")' });
@@ -1127,7 +1253,7 @@
     if (!el) return J({ ok: false, err: "field not found" });
     try {
       var tag = lower(el.tagName), type = lower(el.type), wanted = String(p.wanted == null ? "" : p.wanted);
-      if (checkLike(el)) {
+      if (checkLike(el) || /checkbox$/.test(lower(p.fieldType || ""))) {
         // ticking a box (terms, newsletter...) needs no stored data
         var wantTick = !/^(false|0|no|off|untick|uncheck)$/i.test(wanted.trim());
         return J(await setChecked(el, wantTick, p));
