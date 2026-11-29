@@ -154,7 +154,43 @@
     // the page ignores dispatched clicks: ask the engine for a real tap on the visible box
     var vis = [el.labels && el.labels[0], el.parentElement, el].filter(function (x) { return x && visible(x); })[0] || el;
     g.__ddgPick = { check: el, want: want, label: "checkbox" };
-    return { ok: false, err: "the checkbox did not change", native: nativeInfo(vis), stage: "option" };
+    var ni = nativeInfo(visible(el) && el.getBoundingClientRect().width >= 8 ? el : vis);
+    var tp = checkTapPoint(el, vis);
+    if (tp) { ni.x = tp.x; ni.y = tp.y; }
+    return { ok: false, err: "the checkbox did not change", native: ni, stage: "option" };
+  }
+  // Where to put the finger: on the box itself, never on a link inside the label (terms / privacy links open a page).
+  function checkTapPoint(el, vis) {
+    function inLink(n) { while (n && n.nodeType === 1) { if (lower(n.tagName) === "a" || n.hasAttribute("href")) return true; n = n.parentElement; } return false; }
+    function ok(x, y) {
+      if (x < 0 || y < 0 || x > (window.innerWidth || 9999) || y > (window.innerHeight || 9999)) return false;
+      var t = document.elementFromPoint(x, y);
+      if (!t || inLink(t)) return false;
+      return t === el || el.contains(t) || (vis && vis.contains(t)) || (el.labels && el.labels[0] && el.labels[0].contains(t));
+    }
+    var cands = [], r;
+    if (visible(el)) { r = el.getBoundingClientRect(); if (r.width >= 8) cands.push([r.left + r.width / 2, r.top + r.height / 2]); }
+    // visible box-like children (custom span / svg / i drawn as the tick box)
+    var kids = [];
+    [el.labels && el.labels[0], el.parentElement].forEach(function (c) {
+      if (!c) return;
+      Array.prototype.forEach.call(c.querySelectorAll("span,i,svg,div,b,em"), function (k) {
+        var q = k.getBoundingClientRect();
+        if (q.width >= 8 && q.width <= 48 && q.height >= 8 && q.height <= 48 && !k.children.length && !text(k) && visible(k) && !inLink(k)) kids.push(q);
+      });
+    });
+    kids.forEach(function (q) { cands.push([q.left + q.width / 2, q.top + q.height / 2]); });
+    // the leading edge of the label / wrapper (the box is drawn there), top-left
+    [vis, el.parentElement].forEach(function (c) {
+      if (!c) return;
+      r = c.getBoundingClientRect();
+      if (r.width < 4) return;
+      var my = r.top + Math.min(r.height / 2, 14);
+      [10, 16, 24, 32].forEach(function (dx) { cands.push([r.left + dx, my]); });
+      cands.push([r.left + 12, r.top + r.height / 2]);
+    });
+    for (var i = 0; i < cands.length; i++) if (ok(cands[i][0], cands[i][1])) return { x: cands[i][0], y: cands[i][1] };
+    return null;
   }
   function findElement(p) {
     var tries = [
@@ -421,9 +457,9 @@
     return best;
   }
   function scrollParent(n) {
-    for (; n && n !== document.body && n !== document.documentElement; n = n.parentElement) {
+    for (; n && n !== document.body && n !== document.documentElement; n = n.parentElement || (n.getRootNode && n.getRootNode().host) || null) {
       try {
-        if (n.scrollHeight > n.clientHeight + 8 && /(auto|scroll)/.test(n.ownerDocument.defaultView.getComputedStyle(n).overflowY)) return n;
+        if (n.scrollHeight > n.clientHeight + 8 && /(auto|scroll|overlay)/.test(n.ownerDocument.defaultView.getComputedStyle(n).overflowY)) return n;
       } catch (_) {}
     }
     return null;
@@ -431,16 +467,18 @@
   // the selection really happened if the list went away or the control now shows the wanted value
   // the box that holds a row and its sibling rows
   function listBoxOf(row) {
-    var n = row && row.parentElement;
-    for (var i = 0; n && i < 4; i++, n = n.parentElement) if (n.children && n.children.length >= 3) return n;
+    var n = row && (row.parentElement || row.parentNode);
+    for (var i = 0; n && i < 4; i++, n = n.parentElement || n.parentNode || n.host) if (n.children && n.children.length >= 3) return n;
     return null;
   }
-  function settled(p, found, box) {
+  function settled(p, found, box, sig0) {
     var live = findElement(p);
     if (live && valueMatches(text(live) || live.value || "", p, true)) return true;
     if (!found.isConnected || !visible(found)) {
       // the row is gone: that is a pick only if the list closed. A long list that redraws its rows while it moves is still open.
-      if (box && box.isConnected && visible(box) && Array.prototype.filter.call(box.children, function (c) { return isTop(c); }).length >= 3) return false;
+      if (box && box.isConnected && (box.nodeType === 11 || visible(box)) && Array.prototype.filter.call(box.children, function (c) { return isTop(c); }).length >= 3) return false;
+      // no box to look at (rows in a shadow tree): the list is gone only if the screen no longer looks the same
+      if (!box && sig0 !== undefined) return pointSig() !== sig0;
       return true;
     }
     return false;
@@ -526,13 +564,34 @@
       if (r.width <= 0 || r.height <= 0) return false;
       var cx = r.left + r.width / 2, cy = r.top + r.height / 2;
       if (cx < 0 || cy < 0 || cx > w.innerWidth || cy > w.innerHeight) return false;
-      var e = o.ownerDocument.elementFromPoint(cx, cy);
-      return !!e && (e === o || o.contains(e) || e.contains(o));
+      var e = deepPoint(cx, cy);
+      return !!e && (e === o || o.contains(e) || e.contains(o) || within(o, e) || within(e, o));
     } catch (_) { return false; }
   }
 
   // Look for the wanted option in the list that is open NOW (trigger may be null: list rendered elsewhere).
-  async function findInOpenList(p, trigger) {
+  // what the finger would hit on screen, whatever the page structure is: the element under a few points down the middle
+  // element under a point, looking inside open shadow trees
+  function deepPoint(x, y) {
+    var e = document.elementFromPoint(x, y);
+    for (var i = 0; e && e.shadowRoot && i < 5; i++) { var e2 = e.shadowRoot.elementFromPoint(x, y); if (!e2 || e2 === e) break; e = e2; }
+    return e;
+  }
+  function pointSig() {
+    var w = window, vw = w.innerWidth || 400, vh = w.innerHeight || 800, out = [];
+    [0.18, 0.3, 0.42, 0.54, 0.66].forEach(function (fy) {
+      try {
+        var e = deepPoint(vw * 0.5, vh * fy), lbl = "";
+        // an invisible radio / link laid over a row has no text: use the nearest ancestor that has some
+        for (var n = e, d = 0; n && d < 4 && !lbl; d++, n = n.parentNode || n.host) { var tt = (n.tagName === "INPUT" || n.tagName === "TEXTAREA") ? "" : (n.textContent || "").replace(/\s+/g, " ").trim(); if (tt && tt.length <= 80) lbl = tt; }
+        out.push(lbl ? lbl.slice(0, 24) : (e ? e.tagName : "-"));
+      } catch (_) { out.push("!"); }
+    });
+    return out.join("|");
+  }
+  function within(a, b) { for (var n = b; n; n = n.parentNode || n.host) if (n === a) return true; return false; }
+
+  async function findInOpenList(p, trigger, scanOnly) {
     // a trigger that is only a small button hides its own children; one that wraps the whole widget (input + dropdown) must not hide the rows
     var trigSmall = !!trigger && text(trigger).length <= 24;
     function notTrigger(o) { return !trigger || (o !== trigger && !(trigSmall && trigger.contains(o))); }
@@ -545,14 +604,16 @@
       return opts;
     }
     var found = null, opts = [];
-    var stuck = 0, lastCount = -1;
+    var stuck = 0, lastCount = -1, ghosts = [];
     g.__ddgNeedSwipe = null;
     for (var i = 0; i < 160 && !found; i++) {
       opts = scan();
       found = pickOption(opts, p);
+      // a scroll box that moved without changing what is on screen is a page behind the list: ignore it and its rows
+      if (ghosts.length) opts = opts.filter(function (o) { return !ghosts.some(function (gs) { return within(gs, o); }); });
       var tops = opts.filter(isTop);   // rows the finger could reach: the open list, not the page behind it
       g.__ddgSeen = (tops.length ? tops : opts).slice(0, 6).map(function (o) { return text(o).slice(0, 18); }).join(" | ");
-      if (found) break;
+      if (found || scanOnly) break;   // scanOnly: the list is not open yet, so there is nothing to scroll (never scroll the page)
       var sc = listScroller(tops.length >= 3 ? tops : opts, trigger);
       if (!sc) {
         // no scroll box found: ask the browser to bring the last row into view, then give up to a real drag
@@ -560,11 +621,15 @@
         g.__ddgNeedSwipe = tops.length >= 3 ? tops : opts;
         break;
       }
-      var prevTop = sc.scrollTop, prevCount = opts.length;
+      var prevTop = sc.scrollTop, prevCount = opts.length, sig0 = pointSig();
       // one full window per step: long lists (240 countries) render more rows only while they are scrolled
       sc.scrollTop += Math.max(240, sc.clientHeight * 0.95);
       try { sc.dispatchEvent(new (sc.ownerDocument.defaultView.Event)("scroll", { bubbles: true })); } catch (_) {}
       await sleep(i < 4 ? 160 : 110);
+      if (sc.scrollTop !== prevTop && pointSig() === sig0) {
+        await sleep(160);
+        if (pointSig() === sig0) { ghosts.push(sc); sc.scrollTop = prevTop; stuck = 0; if (ghosts.length >= 3) { g.__ddgNeedSwipe = []; break; } continue; }
+      }
       if (sc.scrollTop === prevTop) { if (++stuck >= 3) { g.__ddgNeedSwipe = tops.length >= 3 ? tops : opts; break; } await sleep(250); } else stuck = 0;
       lastCount = prevCount;
     }
@@ -595,7 +660,15 @@
       var r = visibleRect(o); if (!(r.height > 8 && r.height < 120 && r.width > 0)) return false;
       var cy = r.top + r.height / 2; return cy >= band.lo && cy <= band.hi;
     });
-    if (rows.length < 3) return null;
+    if (rows.length < 3) {
+      // rows we cannot trust (behind an overlay, or inside a shadow tree): drag down the middle of the screen
+      var Wg = g.__ddgScrollSwipe = g.__ddgScrollSwipe && g.__ddgScrollSwipe.want === p.wanted ? g.__ddgScrollSwipe : { want: p.wanted, n: 0, sig: "", same: 0 };
+      var sg = pointSig(); Wg.n++; if (Wg.sig === sg) Wg.same++; else Wg.same = 0; Wg.sig = sg;
+      if (Wg.n > 60 || Wg.same >= 4) { g.__ddgScrollSwipe = null; return null; }
+      var vvg = window.visualViewport, vwg = window.innerWidth || 400;
+      var gy = band.hi - 10, gy2 = band.hi - (band.hi - band.lo) * 0.7;
+      return { x: vwg * [0.5, 0.3, 0.7, 0.4][Wg.same % 4], y: gy, y2: gy2, dpr: window.devicePixelRatio || 1, vx: vvg ? vvg.offsetLeft : 0, vy: vvg ? vvg.offsetTop : 0, vs: vvg ? vvg.scale : 1 };
+    }
     // the column of rows that has the most members
     var cols = {};
     rows.forEach(function (o) { var r = o.getBoundingClientRect(), k = Math.round((r.left + r.width / 2) / 60); (cols[k] = cols[k] || []).push(o); });
@@ -620,12 +693,12 @@
   }
 
   async function clickOption(found, trigger, p) {
-    var tries = [], cand = [rowOf(found), found], box = listBoxOf(found);
+    var tries = [], cand = [rowOf(found), found], box = listBoxOf(found), sig0 = pointSig();
     cand.forEach(function (x) { if (x && tries.indexOf(x) < 0) tries.push(x); });
     for (var t = 0; t < tries.length; t++) {
       synthClick(tries[t]);
       await sleep(500);
-      if (settled(p, found, box)) return { ok: true, via: "click" };
+      if (settled(p, found, box, sig0)) return { ok: true, via: "click" };
     }
     // The page ignored synthetic events. Hand the exact screen position to the engine so it can send a real touch.
     // bring the row to the free part of the screen first, and wait: a long list redraws its rows after it moves
@@ -640,7 +713,7 @@
     }
     if (!found.isConnected) { var f3 = pickOption(findOptions(), p); if (f3) found = f3; }
     var n = nativeInfo(found, null, null, null, null, true);
-    g.__ddgPick = { p: p, found: found, box: box, label: text(found).slice(0, 40) };
+    g.__ddgPick = { p: p, found: found, box: box, sig0: sig0, label: text(found).slice(0, 40) };
     return {
       ok: false,
       err: 'clicked option <' + lower(found.tagName) + '> "' + text(found).slice(0, 40) + '" but the page ignored it' + (trigger ? ' (trigger still "' + text(trigger).slice(0, 20) + '")' : ""),
@@ -670,15 +743,18 @@
     }
     var before = text(trigger);
     if (valueMatches(before, p, false)) return { ok: true, via: "already set" };
+    var opened = !!p.skipOpen;
     if (!p.skipOpen) {
+      var sigBefore = pointSig();
       if (!synthClick(trigger)) return { ok: false, err: "custom select trigger could not be clicked" };
       await sleep(450);
+      opened = pointSig() !== sigBefore;   // the screen changed: the list is open, so no real tap on the trigger is needed
     }
-    var found = await findInOpenList(p, trigger);
+    var found = await findInOpenList(p, trigger, !opened);
     if (!found) {
-      var sw1 = g.__ddgNeedSwipe && p.skipOpen && listSwipe(g.__ddgNeedSwipe, p);
+      var sw1 = g.__ddgNeedSwipe && opened && listSwipe(g.__ddgNeedSwipe, p);
       if (sw1) return { ok: false, stage: "scroll", swipe: sw1, err: "the list needs a drag" };
-      if (!p.skipOpen) {
+      if (!opened) {
         // The page may ignore synthetic clicks on the trigger (list never opened): ask the engine for a real tap on it.
         try { trigger.scrollIntoView({ block: "center", inline: "nearest" }); await sleep(150); } catch (_) {}
         return { ok: false, stage: "open", native: nativeInfo(trigger), err: "opened custom selector but no matching option found: " + wanted + " [seen: " + (g.__ddgSeen || "nothing") + "]" };
@@ -693,7 +769,7 @@
     if (!pk) return J({ ok: false, err: "nothing to verify" });
     await sleep(300);
     if (pk.check) return isChecked(pk.check) === pk.want ? J({ ok: true, via: "real tap" }) : J({ ok: false, err: "a real tap did not change the checkbox" });
-    if (settled(pk.p, pk.found, pk.box)) return J({ ok: true, via: "real tap" });
+    if (settled(pk.p, pk.found, pk.box, pk.sig0)) return J({ ok: true, via: "real tap" });
     var live = findElement(pk.p);
     return J({ ok: false, err: 'a real tap on "' + pk.label + '" did not change the field (it shows "' + (live ? text(live).slice(0, 20) : "?") + '")' });
   }
@@ -951,6 +1027,14 @@
         }
         W.lastNom = null;
       }
+      // the last drag was a try at ONE row: it moved too little (lo) or too far (hi). Narrow the drag size between them.
+      if (W.f1 && W.f1.last) {
+        var L = W.f1.last, prog = (cn - L.cur) * L.nsign;
+        if (prog >= 2) W.f1.hi = Math.min(W.f1.hi, L.d);
+        else if (prog === 0) W.f1.lo = Math.max(W.f1.lo, L.d);
+        else if (prog === 1) W.f1.ok = L.d;
+        W.f1.last = null;
+      }
       // a value visited again without arriving: the drag size must change, not repeat
       W.hist.push(cn);
       if (W.hist.length > 6) W.hist.shift();
@@ -997,7 +1081,18 @@
         W.lastNom = null; W.lastCur = null; W.gain = 1; W.gainSmall = 0; W.hist = [];
         continue;
       }
-      if (Math.abs(dy) < minTravel) dy = dy > 0 ? minTravel : -minTravel;
+      if (Math.abs(need) === 1) {
+        // last row: a bracket search on the drag length (the generic gain is not linear for tiny drags)
+        W.f1 = W.f1 || { lo: 0, hi: Infinity, ok: 0, last: null };
+        var F = W.f1, dmag = F.ok || (isFinite(F.hi) ? (F.lo + F.hi) / 2 : (F.lo > 0 ? F.lo * 1.6 : rowH * 0.7));
+        if (isFinite(F.hi) && F.hi - F.lo < 2) dmag = F.hi;
+        dmag = Math.max(6, dmag);
+        var nsg = need > 0 ? 1 : -1;
+        dy = -nsg * sign * dmag;
+        W.f1.last = { d: dmag, cur: cn, nsign: nsg };
+        W.lastNom = null;
+        if (g.__ddgFam !== "none") { W.swipes++; await fireDrag(col, g.__ddgFam, dy); await sleep(250); continue; }
+      } else if (Math.abs(dy) < minTravel) dy = dy > 0 ? minTravel : -minTravel;
       if (g.__ddgFam !== "none") {
         if (Math.abs(dy) > 3000) dy = dy > 0 ? 3000 : -3000;
         W.lastNom = -dy * sign / rowH; W.lastCur = cn; W.swipes++;
@@ -1017,7 +1112,7 @@
       if (y2 < 4) y2 = 4; if (y2 > vh - 4) y2 = vh - 4;
       dy = y2 - y1;
       if (Math.abs(dy) < 8) dy = dy >= 0 ? 8 : -8;
-      W.lastNom = -dy * sign / rowH; W.lastCur = cn;
+      W.lastNom = (Math.abs(need) === 1) ? null : -dy * sign / rowH; W.lastCur = cn;
       lockPage(true);
       return { ok: false, stage: "wheel", err: "wheel needs a drag", swipe: { x: cr.left + cr.width / 2, y: y1, y2: y2, dpr: nat.dpr, vx: nat.vx, vy: nat.vy, vs: nat.vs } };
     }

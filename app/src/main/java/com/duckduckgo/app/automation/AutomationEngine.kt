@@ -570,6 +570,9 @@ object AutomationEngine {
 
     /** Values this run has just entered (newest last): lets a click step find a button that names one of them. */
     private val recentFilled = ArrayList<String>()
+    /** values typed this run, per base type ("email" -> [1st, 2nd]): a "confirm ..." box repeats the matching one */
+    private val filledByBase = HashMap<String, ArrayList<String>>()
+    private val CONFIRM_OF = mapOf("confirmemail" to "email", "confirmphone" to "phone", "confirmpassword" to "password")
 
     private fun clickParams(step: RecordedStep): JSONObject {
         val labels = listOf(step.buttonLabel, step.displayLabel, step.ariaLabel)
@@ -782,6 +785,7 @@ object AutomationEngine {
 
         while (completed < config.targetRepeatCount && scope.isActive) {
             recentFilled.clear()
+            filledByBase.clear()
             // fields of the same type on one page (two dates of birth...) each need their own value
             // The 2nd one gets its own data pool: "dob", "dob2", "dob3"...
             val needs = mutableMapOf<String, Int>()
@@ -797,7 +801,7 @@ object AutomationEngine {
                 slotOf[i] = slot
                 // day / month / year selects of one date all draw from ONE entry of the "dob" (2nd date: "dob2") pool
                 val pool = if (base == "dobyear" || base == "dobmonth" || base == "dobday") "dob" + (if (ord > 1) ord.toString() else "") else slot
-                needs[pool] = 1
+                if (!CONFIRM_OF.containsKey(base)) needs[pool] = 1   // a confirm box repeats its e-mail / phone / password: no data of its own
             }
             val activeProfile = VaultRepository.acquireMergedProfile(config.groupNames, config.mode, needs)
             if (activeProfile == null) {
@@ -861,7 +865,12 @@ object AutomationEngine {
                 val stepOk: Boolean = when (step.kind) {
                     StepKind.Field -> {
                         updateState(AutomationState.FILLING)
-                        val valToFill = resolveFieldValue(step, activeProfile, defaultProfile, slotOf[stepIdx])
+                        // "Confirm email" types the SAME e-mail as its e-mail box (1st confirm <- 1st e-mail, 2nd confirm <- 2nd e-mail), like confirm password
+                        val (stBase, stOrd) = VaultRepository.splitOrdinal(slotOf[stepIdx].ifBlank { step.fieldType })
+                        val mirrored = if (step.customValue.isBlank()) CONFIRM_OF[stBase]?.let { src ->
+                            filledByBase[src]?.let { l -> l.getOrNull(stOrd - 1) ?: l.lastOrNull() }
+                        } else null
+                        val valToFill = mirrored ?: resolveFieldValue(step, activeProfile, defaultProfile, slotOf[stepIdx])
                         updateStatus("Filling ${step.displayLabel}" + (if (slotOf[stepIdx].isNotBlank()) " [${slotOf[stepIdx]}]" else "") + "...")
                         Log.d(TAG, "field step ${stepIdx + 1}: type=${step.fieldType} slot=${slotOf[stepIdx]} value=$valToFill")
                         if (config.humanize) delay(Random.nextLong(500, 3000))
@@ -873,6 +882,7 @@ object AutomationEngine {
                             Log.e(TAG, "Field step failed: $lastError")
                         } else if (valToFill.isNotBlank()) {
                             recentFilled.add(valToFill)
+                            filledByBase.getOrPut(VaultRepository.splitOrdinal(step.fieldType).first) { ArrayList() }.add(valToFill)
                         }
                         // Old recordings hold a bogus "Country 2" taken from a row of the list that "Country" had just opened: that
                         // row is gone after the pick, so a missing second field of the same kind right after the first is skipped.

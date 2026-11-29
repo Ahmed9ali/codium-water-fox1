@@ -385,6 +385,12 @@
     if (!isTextInput && role === "combobox" && /^\+\d{1,4}$/.test(ownText) && (/\b(phone|mobile|tel)\b/.test(context + " " + own) || hasPhoneSibling)) return "countryCode";
     if (!isTextInput && /^\+\d{1,4}$/.test(ownText) && nearPhoneInput(el)) return "countryCode";
 
+    // "Confirm email" / "Re-enter e-mail" / "Retype email address" repeats the e-mail box above it (checked before autocomplete="email")
+    {
+      const ownW = (" " + own + " ").replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[_\-.]+/g, " ").toLowerCase();
+      if ((type === "email" || /\be\s?mail\b/.test(ownW)) && !/\bpassword\b/.test(ownW) &&
+          /\b(confirm(?:ation)?|re\s?type|re\s?enter|repeat|verify|again)\b/.test(ownW)) return "confirmEmail";
+    }
     if (ac) {
       if (ac.includes("email")) return "email";
       if (ac.includes("tel")) return "phone";
