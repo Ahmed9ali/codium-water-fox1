@@ -1247,6 +1247,30 @@
   }
 
   // ------------------------------------------------------------------ fill
+  // A real <select> (even one dressed up as a combobox / button, or wrapped in a "+91 v" widget): set its value from script.
+  // Opening it shows the phone's NATIVE list (a system dialog outside the page): the page cannot see, scroll or tap it, so
+  // every scroll lands on the page behind it.
+  function nativeSelectFor(el, p) {
+    var cands = [];
+    function add(s) { if (s && cands.indexOf(s) < 0) cands.push(s); }
+    if (el.tagName === "SELECT") add(el);
+    else {
+      try { Array.prototype.forEach.call(el.querySelectorAll("select"), add); } catch (_) {}
+      var w = el.parentElement;
+      for (var d = 0; w && d < 3 && !cands.length; d++, w = w.parentElement) {
+        try {
+          // climb only while the wrapper holds at most one text box (the phone field next to its code picker)
+          if (w.querySelectorAll("input:not([type=hidden]):not([type=checkbox]):not([type=radio]),textarea").length > 1) break;
+          Array.prototype.forEach.call(w.querySelectorAll("select"), add);
+        } catch (_) {}
+      }
+    }
+    for (var i = 0; i < cands.length; i++) {
+      if (cands[i].options && cands[i].options.length > 1 && bestOption(cands[i], p)) return cands[i];
+    }
+    return null;
+  }
+
   async function fill(p) {
     var started = Date.now(), el = null;
     while (Date.now() - started < ELEMENT_WAIT_MS && !el) { el = findElement(p); if (!el) await sleep(250); }
@@ -1261,6 +1285,11 @@
       if (datePart(p) && !el.isContentEditable && isWheelColumn(el, p)) return J(await chooseWheel(el, p));
       var isNative = tag === "input" || tag === "textarea" || tag === "select" || el.isContentEditable;
       var isCustom = !isNative || el.matches(CUSTOM_SEL);
+      if (isCustom && wanted) {
+        // prefer the page's own <select>: set it directly, never open the native list
+        var nsel = nativeSelectFor(el, p);
+        if (nsel) { var nr = fillSelect(nsel, p); if (nr.ok) return J(nr); }
+      }
       if (isCustom) return J(await chooseCustom(el, p));
       if (!wanted) return J({ ok: false, err: "no data value available for this field: " + p.fieldType });
 
