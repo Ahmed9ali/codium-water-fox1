@@ -48,7 +48,7 @@
   function canon(s) {
     var t = String(s == null ? "" : s);
     try { t = t.normalize("NFKD"); } catch (_) {}
-    return t.replace(/[̀-ͯ​-‏⁠﻿]/g, "").toLowerCase().replace(/[\s ]+/g, " ").trim();
+    return t.replace(/[̀-ͯ​-‏⁠﻿]/g, "").toLowerCase().replace(/[\s ]+/g, " ").trim();
   }
   // Digits of an option label that can be a dial code: "+853", "中国澳门 853", "India (+91)". More than 2 numbers means
   // the element is a container of many rows, never a single option.
@@ -251,6 +251,22 @@
     for (var i = 0; i < tries.length; i++) {
       try { var el = tries[i](); if (visibleLoose(el)) return el; } catch (_) {}
     }
+    // ids with a counter in them (react-select-3-input, :r5:, ember123...) change on every page load: match the fixed parts
+    try {
+      var unstable = [];
+      if (p.id) unstable.push(p.id);
+      (String(p.css || "").match(/#[A-Za-z_][\w:.\-]*/g) || []).forEach(function (m) { unstable.push(m.slice(1)); });
+      for (var u = 0; u < unstable.length; u++) {
+        var uid = unstable[u], mm = uid.match(/^(.*?[-_])(\d+)([-_].*)?$/);
+        if (!mm || mm[1].length < 3) continue;
+        var sel = '[id^="' + mm[1] + '"]' + (mm[3] ? '[id$="' + mm[3] + '"]' : "");
+        var rest = String(p.css || "").replace("#" + uid, "").trim();   // keep whatever followed the id ("#x-3-input > span")
+        var cand = null;
+        try { cand = Array.prototype.slice.call(document.querySelectorAll(sel)).filter(visibleLoose)[0]; } catch (_) {}
+        if (cand && !rest) return cand;
+        if (cand && rest === String(p.css || "").replace("#" + uid, "").trim() && String(p.css).trim() === "#" + uid) return cand;
+      }
+    } catch (_) {}
     var all = deepAll(FIELD_SEL).filter(visible);
     if (p.fieldType === "countrycode") {
       var cc = findDialTrigger();
@@ -329,6 +345,18 @@
       else out.push(parts[i].length === 4 ? String(d.y) : String(d.y).slice(-2));
     }
     return out.join(sep);
+  }
+
+  // The page's own date text ("30 Nov 2026", "Nov 30, 2026", "30-Nov-2026", "2026-11-30") shows the format to write.
+  var MONTH_FULL = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+  function formatLikeSample(d, sample) {
+    var t = String(sample || "").trim(), m;
+    if (!t) return null;
+    function mon(w) { var full = w.length > 3 && !/^(sept?)$/i.test(w); var n = full ? MONTH_FULL[d.m - 1] : MONTH_FULL[d.m - 1].slice(0, 3); return w === w.toUpperCase() ? n.toUpperCase() : (w === w.toLowerCase() ? n.toLowerCase() : n); }
+    if ((m = t.match(/^(\d{1,2})(\s+|-)([A-Za-z]{3,9})\.?(,?\s+|-)(\d{4})$/))) return (m[1].length === 2 ? pad(d.d) : String(d.d)) + m[2] + mon(m[3]) + m[4] + d.y;
+    if ((m = t.match(/^([A-Za-z]{3,9})\.?\s+(\d{1,2})(st|nd|rd|th)?,?\s+(\d{4})$/))) return mon(m[1]) + " " + (m[2].length === 2 ? pad(d.d) : String(d.d)) + (t.indexOf(",") >= 0 ? "," : "") + " " + d.y;
+    if ((m = t.match(/^(\d{4})([-\/.])(\d{2})[-\/.](\d{2})$/))) return d.y + m[2] + pad(d.m) + m[2] + pad(d.d);
+    return null;
   }
 
   // ------------------------------------------------------------------ comparing what the page shows with what we wanted
@@ -1246,50 +1274,72 @@
     return { ok: false, err: "the wheel never reached " + p.wanted };
   }
 
-  // ------------------------------------------------------------------ fill
-  // A real <select> (even one dressed up as a combobox / button, or wrapped in a "+91 v" widget): set its value from script.
-  // Opening it shows the phone's NATIVE list (a system dialog outside the page): the page cannot see, scroll or tap it, so
-  // every scroll lands on the page behind it.
-  function nativeSelectFor(el, p) {
-    var cands = [];
-    function add(s) { if (s && cands.indexOf(s) < 0) cands.push(s); }
-    if (el.tagName === "SELECT") add(el);
-    else {
-      try { Array.prototype.forEach.call(el.querySelectorAll("select"), add); } catch (_) {}
-      var w = el.parentElement;
-      for (var d = 0; w && d < 3 && !cands.length; d++, w = w.parentElement) {
-        try {
-          // climb only while the wrapper holds at most one text box (the phone field next to its code picker)
-          if (w.querySelectorAll("input:not([type=hidden]):not([type=checkbox]):not([type=radio]),textarea").length > 1) break;
-          Array.prototype.forEach.call(w.querySelectorAll("select"), add);
-        } catch (_) {}
-      }
-    }
-    for (var i = 0; i < cands.length; i++) {
-      if (cands[i].options && cands[i].options.length > 1 && bestOption(cands[i], p)) return cands[i];
-    }
-    return null;
+  var RADIO_SYN = { male: ["male", "man", "m", "boy", "mr", "he"], female: ["female", "woman", "f", "girl", "ms", "mrs", "miss", "she"], other: ["other", "non binary", "nonbinary", "non-binary", "prefer not to say", "unspecified", "x"] };
+  function radioByValue(el, wanted) {
+    try {
+      var w = canon(wanted).replace(/\s+/g, " ").trim(), grp = [];
+      var scope = el.form || document;
+      var nm = el.getAttribute("name");
+      grp = nm ? Array.prototype.slice.call(scope.querySelectorAll('input[type=radio]')).filter(function (r) { return r.getAttribute("name") === nm; }) : [];
+      if (grp.length < 2) return null;
+      var ws = [w];
+      Object.keys(RADIO_SYN).forEach(function (k) { if (RADIO_SYN[k].indexOf(w) >= 0) ws = ws.concat(RADIO_SYN[k]); });
+      var best = null;
+      grp.forEach(function (r) {
+        if (best) return;
+        var lb = (r.labels && r.labels[0]) || r.closest("label");
+        var lt = canon(lb ? text(lb) : "").replace(/\s+/g, " ").trim(), vv = canon(r.value || "");
+        var words = lt.split(/[^a-z0-9]+/).filter(Boolean);
+        for (var i = 0; i < ws.length; i++) {
+          var x = ws[i];
+          if (lt === x || vv === x || words.indexOf(x) >= 0 && x.length > 1) { best = r; return; }
+        }
+      });
+      return best;
+    } catch (_) { return null; }
   }
-
+  // The control that holds an input which is only the keyboard handle of a custom select (react-select, downshift...).
+  function comboHost(el) {
+    try {
+      if (lower(el.tagName) !== "input") return null;
+      var t = lower(el.type || "text");
+      if (t !== "text" && t !== "search" && t !== "") return null;
+      var r = el.getBoundingClientRect();
+      var cs = el.ownerDocument.defaultView.getComputedStyle(el);
+      var tiny = r.width < 14 || cs.opacity === "0" || el.readOnly;
+      var listy = lower(el.getAttribute("aria-autocomplete") || "") === "list" || lower(el.getAttribute("role") || "") === "combobox";
+      var host = el.closest("[class*=control i],[class*=-container],[class*=select i],[role=combobox]");
+      if (!host || host === el) return null;
+      if (!(tiny || (listy && el.closest("[class*=control i]")))) return null;
+      // the control itself (what a finger hits), not the whole wrapper that also holds the open menu
+      var ctl = el.closest("[class*=control i]") || host;
+      return ctl;
+    } catch (_) { return null; }
+  }
+  // ------------------------------------------------------------------ fill
   async function fill(p) {
     var started = Date.now(), el = null;
     while (Date.now() - started < ELEMENT_WAIT_MS && !el) { el = findElement(p); if (!el) await sleep(250); }
     if (!el) return J({ ok: false, err: "field not found" });
     try {
       var tag = lower(el.tagName), type = lower(el.type), wanted = String(p.wanted == null ? "" : p.wanted);
+      // a radio group recorded as one "gender" step: tick the option the DATA names ("Female"), not only the one tapped while recording
+      if (lower(el.type) === "radio" && wanted && !/^(true|false|1|0|on|off)$/i.test(wanted.trim())) {
+        var alt = radioByValue(el, wanted);
+        if (alt) el = alt;
+      }
       if (checkLike(el) || /checkbox$/.test(lower(p.fieldType || ""))) {
         // ticking a box (terms, newsletter...) needs no stored data
-        var wantTick = !/^(false|0|no|off|untick|uncheck)$/i.test(wanted.trim());
+        var wantTick = !/^(false|0|no|off|untick|uncheck)$/i.test(wanted.trim()) || lower(el.type) === "radio";
         return J(await setChecked(el, wantTick, p));
       }
       if (datePart(p) && !el.isContentEditable && isWheelColumn(el, p)) return J(await chooseWheel(el, p));
+      // react-select style box: the recorded element is the tiny / read-only <input> inside the control. Typing into it does
+      // nothing: open the control (mouse-down) and pick the option.
+      var cb = comboHost(el);
+      if (cb) { el = cb; return J(await chooseCustom(el, p)); }
       var isNative = tag === "input" || tag === "textarea" || tag === "select" || el.isContentEditable;
       var isCustom = !isNative || el.matches(CUSTOM_SEL);
-      if (isCustom && wanted) {
-        // prefer the page's own <select>: set it directly, never open the native list
-        var nsel = nativeSelectFor(el, p);
-        if (nsel) { var nr = fillSelect(nsel, p); if (nr.ok) return J(nr); }
-      }
       if (isCustom) return J(await chooseCustom(el, p));
       if (!wanted) return J({ ok: false, err: "no data value available for this field: " + p.fieldType });
 
@@ -1326,7 +1376,7 @@
         if (dpt.kind === "y" && el.maxLength === 2) value = String(dpt.n).slice(-2);
       } else if (isDob) {
         var pd = parseDate(wanted);
-        var shaped = pd ? formatForPlaceholder(pd, el.getAttribute("placeholder") || "") : null;
+        var shaped = pd ? (formatForPlaceholder(pd, el.getAttribute("placeholder") || "") || formatLikeSample(pd, el.value)) : null;
         if (shaped) value = shaped;
       }
 
@@ -1336,6 +1386,12 @@
         for (var i = 0; i < value.length; i++) { cur += value[i]; setValue(cur); dispatch(el, "input"); await sleep(50 + Math.random() * 80); }
       } else { setValue(value); dispatch(el, "input"); }
       dispatch(el, "change");
+      if (isDob) {
+        // a calendar pop-up that opened on focus (react-datepicker, jQuery UI...): Enter / Escape closes it, the typed date stays
+        try { ["keydown", "keyup"].forEach(function (t) { el.dispatchEvent(new win.KeyboardEvent(t, { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true, cancelable: true })); }); } catch (_) {}
+        await sleep(120);
+        try { el.blur(); } catch (_) {}
+      }
       var ok = el.value === value || sameEntered(el.value, value);
       return J(ok ? { ok: true } : { ok: false, err: 'value did not stick (page shows "' + String(el.value).slice(0, 24) + '", wanted "' + String(value).slice(0, 24) + '", input type ' + (type || "text") + ")" });
     } catch (e) { return J({ ok: false, err: "fill error: " + (e && e.message || String(e)) }); }

@@ -158,8 +158,14 @@
     return !!el && el.tagName === "INPUT" && (el.type === "checkbox" || el.type === "radio");
   }
 
+  // An id that survives a reload. Counters (react-select-3-input, :r5:, ember123, id_17) and hashes change every time.
   function stableId(id) {
-    return !!id && !/\d{4,}/.test(id) && !/^:/.test(id) && !/^\d/.test(id);
+    if (!id) return false;
+    if (/\d{4,}/.test(id) || /^:/.test(id) || /^\d/.test(id)) return false;
+    if (/(^|[-_:.])\d+([-_:.]|$)/.test(id)) return false;       // a whole number between separators
+    if (/^(ember|react|radix|headlessui|mui|rc|ui|id|input|field|auto)[-_]?\d+/i.test(id)) return false;
+    if (/[a-f0-9]{8,}/i.test(id) && /\d/.test(id)) return false; // hash-like
+    return true;
   }
 
   function countMatches(sel) {
@@ -184,6 +190,21 @@
         if (countMatches(s) === 1) return s;
       }
     }
+
+    // inside a box with a fixed id ("#state"): "#state input" is shorter and survives layout changes
+    try {
+      let anc = el.parentElement, hops = 0;
+      while (anc && anc !== document.body && hops < 8) {
+        if (stableId(anc.id) && countMatches("#" + CSS.escape(anc.id)) === 1) {
+          const s1 = "#" + CSS.escape(anc.id) + " " + tag;
+          if (countMatches(s1) === 1) return s1;
+          const ty = el.getAttribute("type");
+          if (ty) { const s2 = s1 + '[type="' + CSS.escape(ty) + '"]'; if (countMatches(s2) === 1) return s2; }
+          break;
+        }
+        anc = anc.parentElement; hops++;
+      }
+    } catch (_) {}
 
     const path = [];
     let cur = el;
@@ -256,6 +277,22 @@
       }
     }
     return (label || "").replace(/\s+/g, " ").trim().slice(0, 100);
+  }
+
+  // A label that is only the element's own id / name ("subjectsInput", "react-select-3-input") reads badly: use the caption
+  // next to the field, else the id split into words.
+  function niceLabel(el, label) {
+    try {
+      const raw = String(label || "").trim();
+      if (!el || !raw) return raw;
+      const ids = [el.id, el.getAttribute && el.getAttribute("name")].filter(Boolean);
+      const isIdLike = ids.indexOf(raw) >= 0 || /^react-select-\d+/i.test(raw) || /^:r/.test(raw);
+      if (!isIdLike) return raw;
+      const near = localContext(el, true);
+      if (near && near.length <= 40 && !/^react-select/i.test(near)) return near;
+      const words = raw.replace(/^react-select-\d+-/i, "").replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[_\-.]+/g, " ").replace(/\b(input|field|txt|text)\b/ig, "").replace(/\s+/g, " ").trim();
+      return words ? words.charAt(0).toUpperCase() + words.slice(1) : raw;
+    } catch (_) { return label; }
   }
 
   function localContext(el, tight) {
@@ -447,7 +484,9 @@
       if (/\b(gender|sex|male|female)\b/.test(c)) return "gender";
       // v29: a radio card / segmented tab ("For myself", "Email", "Phone number") is a tap, not a terms box
       if (type === "radio" || role === "radio" || role === "tab") return "clickonly";
-      return "termscheckbox";
+      // only a box about terms / consent / newsletters is a "terms" box; "Sports", "Reading", "Music" are plain boxes named by their label
+      if (/\b(terms?|conditions?|agree|agreement|accept|privacy|polic(?:y|ies)|consent|i have read|i understand|i confirm|newsletters?|subscribe|subscription|marketing|promotions?|communications?|offers|updates|remember me|keep me|not a robot|i am human|human)\b/.test(c)) return "termscheckbox";
+      return "checkbox";
     }
     if (/\b(e-?mail)\b/.test(c)) return "email";
     if (/\b(phone|mobile|tel|contact\s*number)\b/.test(c)) return "phone";
@@ -1125,6 +1164,8 @@
       // a drop-down with options that matches no data type ("monthly volume"): the step re-picks what was chosen now
       const isChoice = !wheel && tag === "select" && inferredType === "text";
       if (isChoice) inferredType = "choice";
+      // nothing we know ("Subjects", "Card number"): leave it unassigned so the person can name it (custom field) right in the HUD
+      if (!wheel && inferredType === "text" && (tag === "input" || tag === "textarea")) inferredType = "unknown";
       if (["dob", "dobYear", "dobMonth", "dobDay", "country", "countryCode", "currency"].indexOf(inferredType) !== -1) {
         lastFieldContext = inferredType.indexOf("dob") === 0 ? "date of birth dob" : inferredType;
         lastFieldContextAt = Date.now();
@@ -1216,7 +1257,7 @@
         frameHost: IS_TOP ? "" : frameKey(),
         frameDepth: IS_TOP ? 0 : frameDepth(),
         frameUrl: IS_TOP ? "" : String(location.href).slice(0, 200),
-        displayLabel: label || "Element",
+        displayLabel: niceLabel(actual, label) || "Element",
         wheel: !!wheel,
         chosen: isChoice ? chosenNow(actual) : "",
         buttonLabel: kind === "ClickNext" ? (shortCaption(label, path[0]) || "Button") : "",

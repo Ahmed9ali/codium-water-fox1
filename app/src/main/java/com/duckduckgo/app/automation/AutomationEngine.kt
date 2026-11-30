@@ -91,7 +91,7 @@ object AutomationEngine {
     // Picker-style controls that must always be recorded as Field steps, never as ClickNext.
     private val FORCE_FIELD_TYPES = setOf("country", "countrycode", "currency", "state", "dob", "dobyear", "dobmonth", "dobday")
     /** Types the recorder knows but FieldTypeMapper may not: they are kept as they are instead of becoming "Assign". */
-    private val PASS_THROUGH_TYPES = setOf("website", "company", "choice")
+    private val PASS_THROUGH_TYPES = setOf("website", "company", "choice", "checkbox")
 
     private var currentWebView: WeakReference<WebView>? = null
     // Every WebView that was ever attached (one per tab). currentWebView can point at a background tab,
@@ -511,7 +511,7 @@ object AutomationEngine {
     private fun resolveFieldValue(step: RecordedStep, recurringProfile: ActiveAutomationProfile, defaultProfile: ActiveAutomationProfile?, slot: String = ""): String {
         if (step.customValue.isNotBlank()) return step.customValue
         // terms / newsletter / consent boxes carry no data: the step just ticks them
-        if (step.fieldType.lowercase().let { it.endsWith("checkbox") || it == "checkbox" }) return "true"
+        if (VaultRepository.splitOrdinal(step.fieldType.lowercase()).first.endsWith("checkbox")) return "true"
         // a drop-down with no data type: the option that was picked while recording (a pool named like the field wins)
         if (step.fieldType == "choice") {
             val byName = recurringProfile.fieldByName(step.name) ?: defaultProfile?.fieldByName(step.name)
@@ -524,7 +524,18 @@ object AutomationEngine {
         val fallback = if (isDynamic) defaultProfile else recurringProfile
         val v1 = primary?.resolveForField(looksLike, step.name, step.tag, occurrence)
         if (!v1.isNullOrBlank()) return v1
-        return fallback?.resolveForField(looksLike, step.name, step.tag, occurrence) ?: ""
+        val v2 = fallback?.resolveForField(looksLike, step.name, step.tag, occurrence)
+        if (!v2.isNullOrBlank()) return v2
+        // No date of birth in My Data and no default chosen: one adult date for the whole run (day / month / year boxes agree)
+        if (VaultRepository.splitOrdinal(looksLike).first.startsWith("dob")) return runDob()
+        return ""
+    }
+
+    private var generatedDob: String? = null
+    private fun runDob(): String = generatedDob ?: run {
+        val r = java.util.Random()
+        val d = "%02d/%02d/%04d".format(1 + r.nextInt(28), 1 + r.nextInt(12), 1978 + r.nextInt(24))
+        generatedDob = d; d
     }
 
     // ------------------------------------------------------------------------------------------------------------
@@ -786,6 +797,7 @@ object AutomationEngine {
         while (completed < config.targetRepeatCount && scope.isActive) {
             recentFilled.clear()
             filledByBase.clear()
+            generatedDob = null
             // fields of the same type on one page (two dates of birth...) each need their own value
             // The 2nd one gets its own data pool: "dob", "dob2", "dob3"...
             val needs = mutableMapOf<String, Int>()
@@ -794,7 +806,7 @@ object AutomationEngine {
             for ((i, st) in script.steps.withIndex()) {
                 if (st.kind != StepKind.Field || st.customValue.isNotBlank()) continue
                 val (base, explicit) = VaultRepository.splitOrdinal(st.fieldType)
-                if (st.fieldType.lowercase().endsWith("checkbox") || base == "choice") continue   // carry no stored data
+                if (base.endsWith("checkbox") || base == "choice") continue   // carry no stored data
                 val ord = if (explicit > 1) explicit else (seenOfType[base] ?: 0) + 1
                 if (explicit <= 1) seenOfType[base] = ord
                 val slot = if (ord > 1) base + ord else base
@@ -1603,16 +1615,17 @@ object AutomationEngine {
                 it.kind == StepKind.Field && VaultRepository.splitOrdinal(it.fieldType).first == VaultRepository.splitOrdinal(plainType).first
             }
             val ordinal = sameBefore + 1
-            val canonicalType = if (ordinal in 2..9 && plainType != "choice") plainType + ordinal else plainType
+            val canonicalType = if (ordinal in 2..9 && plainType != "choice" && plainType != "checkbox") plainType + ordinal else plainType
             val chosenNow = sanitizeString(obj.optString("chosen", ""), 90)
             var rawLabel = when {
                 stepKind == StepKind.ClickNext -> obj.optString("buttonLabel", "Next button")
                 plainType == "website" -> "Website Input"
                 plainType == "company" -> "Company Input"
+                plainType == "checkbox" -> FieldTypeMapper.fieldRowLabel("checkbox", obj.optString("displayLabel", "").replace(Regex("[\\s*:]+$"), "").trim())
                 plainType == "choice" -> "Choose " + obj.optString("displayLabel", "option").replace(Regex("([a-z])([A-Z])"), "$1 $2").replace(Regex("[_-]+"), " ").trim()
                 else -> FieldTypeMapper.fieldRowLabel(plainType, obj.optString("displayLabel", "").replace(Regex("[\\s*:]+$"), "").trim())
             }
-            if (ordinal in 2..9 && stepKind == StepKind.Field && plainType != "choice") {
+            if (ordinal in 2..9 && stepKind == StepKind.Field && plainType != "choice" && plainType != "checkbox") {
                 rawLabel = if (rawLabel.endsWith(" Input")) rawLabel.removeSuffix(" Input") + " $ordinal Input" else "$rawLabel $ordinal"
             }
             val displayLabel = sanitizeString(rawLabel, 100)
@@ -1633,6 +1646,18 @@ object AutomationEngine {
                 buttonLabel = if (canonicalType == "choice") chosenNow else sanitizeString(obj.optString("buttonLabel"), 100),
                 verified = stepKind != StepKind.Field || canonicalType.isNotBlank(),
             )
+            // A radio group is ONE decision: tapping Male, then Female, then Other replaces the step instead of adding three.
+            if (obj.optString("domType").equals("radio", true) && name.isNotBlank()) {
+                val prev = hudRecordedSteps.lastOrNull { it.domType.equals("radio", true) && it.name == name }
+                if (prev != null) {
+                    val merged = if (prev.kind == StepKind.Field && step.kind == StepKind.Field)
+                        step.copy(id = prev.id, sequenceIndex = prev.sequenceIndex, fieldType = prev.fieldType, displayLabel = prev.displayLabel, verified = prev.verified)
+                    else step.copy(id = prev.id, sequenceIndex = prev.sequenceIndex)
+                    hudRecordedSteps = hudRecordedSteps.map { if (it.id == prev.id) merged else it }
+                    ackRecorder(seq, true, "#${prev.sequenceIndex} (same group, updated)")
+                    return
+                }
+            }
             hudRecordedSteps = hudRecordedSteps + step
             Log.d(TAG, "Recorded step #${step.sequenceIndex} kind=$stepKind label=$displayLabel")
             ackRecorder(seq, true, "#${step.sequenceIndex}" + if (frameHost.isNotBlank()) " (in frame)" else "")

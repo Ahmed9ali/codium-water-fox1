@@ -101,6 +101,7 @@ object FieldTypeMapper {
         Option("country", "Country"), Option("countrycode", "Country Code"),
         Option("company", "Company"), Option("website", "Website"), Option("jobtitle", "Job Title"),
         Option("otp", "OTP / Verification Code"), Option("termscheckbox", "Terms / Agree Checkbox"),
+        Option("checkbox", "Checkbox (tick)"),
         Option("text", "Text"),
     )
 
@@ -115,7 +116,7 @@ object FieldTypeMapper {
         "zip" to "zip", "city" to "city", "state" to "state", "country" to "country",
         "countrycode" to "countrycode", "address" to "address", "company" to "company",
         "jobtitle" to "jobtitle", "website" to "website", "choice" to "choice", "phone" to "phone", "confirmphone" to "confirmphone",
-        "otp" to "otp", "termscheckbox" to "termscheckbox", "text" to "text",
+        "otp" to "otp", "termscheckbox" to "termscheckbox", "checkbox" to "checkbox", "text" to "text",
     )
 
     private val canonicalToLabel: Map<String, String> = assignOptions.associate { it.canonical to it.label }
@@ -132,6 +133,7 @@ object FieldTypeMapper {
 
     fun fieldRowLabel(canonical: String, fallback: String): String = when {
         canonical == "termscheckbox" -> "Terms Checkbox"
+        canonical == "checkbox" -> if (fallback.isNotBlank()) "$fallback Checkbox" else "Checkbox"
         canonical.isNotBlank() -> "${displayLabel(canonical)} Input"
         fallback.isNotBlank() -> fallback
         else -> "Unknown field"
