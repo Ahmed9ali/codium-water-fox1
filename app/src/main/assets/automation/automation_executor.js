@@ -281,6 +281,19 @@
         if (hay.indexOf(hints[h]) >= 0) return e;
       }
     }
+    // Last resort: a hidden / zero-size / not-yet-shown field the script was recorded on (it is filled by script, no finger needed)
+    try {
+      for (var q = 0; q < tries.length; q++) { try { var he = tries[q](); if (he && he.isConnected && lower(he.type) !== "hidden") return he; } catch (_) {} }
+      var anyAll = deepAll("input:not([type=hidden]),textarea,select");
+      for (var h2 = 0; h2 < hints.length; h2++) {
+        if (!hints[h2]) continue;
+        for (var k2 = 0; k2 < anyAll.length; k2++) {
+          var e2 = anyAll[k2];
+          var hay2 = lower((e2.name || "") + " " + (e2.id || "") + " " + (e2.getAttribute("placeholder") || "") + " " + (e2.getAttribute("aria-label") || ""));
+          if (hay2.indexOf(hints[h2]) >= 0) return e2;
+        }
+      }
+    } catch (_) {}
     return null;
   }
 
@@ -712,6 +725,37 @@
     return out;
   }
 
+  // What the finger can hit, whatever the page structure: rows of text found by looking at the screen itself. Used when the
+  // open list is not a recognisable dialog (Badoo's full-screen country list): the page behind must never be read instead.
+  function hitRows() {
+    var vw = window.innerWidth || 400, vh = window.innerHeight || 800, rows = [];
+    [0.3, 0.5, 0.7].forEach(function (fx) {
+      for (var fy = 0.1; fy <= 0.92; fy += 0.04) {
+        var e = deepPoint(vw * fx, vh * fy), row = null;
+        for (var n = e, d = 0; n && n.nodeType === 1 && d < 7; n = n.parentNode || n.host, d++) {
+          if (n === document.body || n === document.documentElement) break;
+          var t = (n.tagName === "INPUT" || n.tagName === "TEXTAREA") ? "" : (n.textContent || "").replace(/\s+/g, " ").trim();
+          if (!t) continue;
+          if (t.length > 60) break;
+          var pt = ((n.parentNode && n.parentNode.textContent) || "").replace(/\s+/g, " ").trim();
+          if (pt !== t) { row = n; break; }
+        }
+        if (row && rows.indexOf(row) < 0) rows.push(row);
+      }
+    });
+    return rows;
+  }
+  function lcaOf(a, b) { for (var n = a; n; n = n.parentNode || n.host) if (within(n, b)) return n; return null; }
+  // the list the hit rows belong to: their common container, widened to its scroll box when it has one
+  function hitRoot(rows) {
+    var c = rows[0];
+    for (var i = 1; i < rows.length && c; i++) c = lcaOf(c, rows[i]);
+    if (!c || c === document.body || c === document.documentElement) return null;
+    var sp = null; try { sp = scrollParent(rows[0]); } catch (_) {}
+    if (sp && sp !== document.body && sp !== document.documentElement && within(sp, c)) return sp;
+    return c;
+  }
+
   async function findInOpenList(p, trigger, scanOnly) {
     // a trigger that is only a small button hides its own children; one that wraps the whole widget (input + dropdown) must not hide the rows
     var trigSmall = !!trigger && text(trigger).length <= 24;
@@ -728,6 +772,16 @@
         rowsIn(root).forEach(function (r) { if (inside.indexOf(r) < 0 && notTrigger(r)) inside.push(r); });
         g.__ddgRoot = root;
         return inside;
+      }
+      var hr = hitRows();
+      if (hr.length >= 3) {
+        var hroot = hitRoot(hr);
+        if (hroot && !(trigger && within(hroot, trigger) && hroot.contains(trigger) && text(hroot).length > 400)) {
+          g.__ddgRoot = hroot;
+          var inH = opts.filter(function (o) { return within(hroot, o); });
+          hr.forEach(function (r) { if (inH.indexOf(r) < 0 && notTrigger(r)) inH.push(r); });
+          return inH;
+        }
       }
       g.__ddgRoot = null;
       return opts;
@@ -763,6 +817,12 @@
       if (sc.scrollTop === prevTop) { if (++stuck >= 3) { g.__ddgNeedSwipe = tops.length >= 3 ? tops : opts; break; } await sleep(250); } else stuck = 0;
       lastCount = prevCount;
     }
+    try {
+      var ce = deepPoint((window.innerWidth || 400) * 0.5, (window.innerHeight || 800) * 0.5), cd = [];
+      for (var cn = ce, ci = 0; cn && cn.nodeType === 1 && ci < 4; cn = cn.parentNode || cn.host, ci++) cd.push(lower(cn.tagName) + (cn.id ? "#" + String(cn.id).slice(0, 16) : "") + (cn.getAttribute("class") ? "." + String(cn.getAttribute("class")).split(/\s+/)[0].slice(0, 16) : ""));
+      var ifr = ce && lower(ce.tagName) === "iframe" ? " IFRAME" : "";
+      g.__ddgCenter = cd.join(" < ") + ifr + " rows=" + hitRows().length + (g.__ddgRoot ? " root=yes" : " root=no");
+    } catch (_) {}
     if (found) return found;
     // a search box inside the list: type the wanted value to filter it
     var boxes = deepAll("input").filter(function (x) {
@@ -887,9 +947,9 @@
       if (!opened) {
         // The page may ignore synthetic clicks on the trigger (list never opened): ask the engine for a real tap on it.
         try { trigger.scrollIntoView({ block: "center", inline: "nearest" }); await sleep(150); } catch (_) {}
-        return { ok: false, stage: "open", native: nativeInfo(trigger), err: "opened custom selector but no matching option found: " + wanted + " [seen: " + (g.__ddgSeen || "nothing") + "]" };
+        return { ok: false, stage: "open", native: nativeInfo(trigger), err: "opened custom selector but no matching option found: " + wanted + " [seen: " + (g.__ddgSeen || "nothing") + "] [screen: " + (g.__ddgCenter || "?") + "]" };
       }
-      return { ok: false, err: "opened custom selector but no matching option found: " + wanted + " [seen: " + (g.__ddgSeen || "nothing") + "]" };
+      return { ok: false, err: "opened custom selector but no matching option found: " + wanted + " [seen: " + (g.__ddgSeen || "nothing") + "] [screen: " + (g.__ddgCenter || "?") + "]" };
     }
     return await clickOption(found, trigger, p);
   }
@@ -1316,11 +1376,39 @@
       return ctl;
     } catch (_) { return null; }
   }
+  // Disabled / grayed fields (City before State is chosen, a field a script enables later): wait a moment for the page to
+  // enable it, then enable it ourselves so the value can go in.
+  function disabledish(el) {
+    try {
+      for (var n = el, d = 0; n && n.nodeType === 1 && d < 4; n = n.parentElement, d++) {
+        if (n.disabled === true || lower(n.getAttribute("aria-disabled")) === "true") return true;
+        if (/(^|[\s_-])(is-)?disabled|--is-disabled|isDisabled/i.test(String(n.getAttribute("class") || ""))) return true;
+      }
+      return !!(el.closest && el.closest("fieldset[disabled]"));
+    } catch (_) { return false; }
+  }
+  async function ensureEnabled(el, waitMs) {
+    if (!el || !disabledish(el)) return;
+    var t0 = Date.now();
+    while (Date.now() - t0 < (waitMs == null ? 3000 : waitMs) && disabledish(el)) await sleep(200);
+    if (!disabledish(el)) return;
+    try {
+      for (var n = el, d = 0; n && n.nodeType === 1 && d < 4; n = n.parentElement, d++) {
+        if (n.disabled === true) { try { n.disabled = false; } catch (_) {} }
+        n.removeAttribute("disabled"); n.removeAttribute("aria-disabled");
+        var cl = n.getAttribute("class");
+        if (cl && /disabled/i.test(cl)) n.setAttribute("class", cl.split(/\s+/).filter(function (c) { return !/disabled/i.test(c); }).join(" "));
+        if (d === 0) { n.removeAttribute("readonly"); try { n.readOnly = false; } catch (_) {} }
+      }
+      var fs = el.closest && el.closest("fieldset[disabled]"); if (fs) fs.removeAttribute("disabled");
+    } catch (_) {}
+  }
   // ------------------------------------------------------------------ fill
   async function fill(p) {
     var started = Date.now(), el = null;
     while (Date.now() - started < ELEMENT_WAIT_MS && !el) { el = findElement(p); if (!el) await sleep(250); }
     if (!el) return J({ ok: false, err: "field not found" });
+    try { await ensureEnabled(el); } catch (_) {}
     try {
       var tag = lower(el.tagName), type = lower(el.type), wanted = String(p.wanted == null ? "" : p.wanted);
       // a radio group recorded as one "gender" step: tick the option the DATA names ("Female"), not only the one tapped while recording
@@ -1337,9 +1425,10 @@
       // react-select style box: the recorded element is the tiny / read-only <input> inside the control. Typing into it does
       // nothing: open the control (mouse-down) and pick the option.
       var cb = comboHost(el);
-      if (cb) { el = cb; return J(await chooseCustom(el, p)); }
+      if (cb) { el = cb; await ensureEnabled(el); return J(await chooseCustom(el, p)); }
       var isNative = tag === "input" || tag === "textarea" || tag === "select" || el.isContentEditable;
-      var isCustom = !isNative || el.matches(CUSTOM_SEL);
+      var isCustom = !isNative || el.matches(CUSTOM_SEL) ||
+        (tag === "input" && !/^dob/.test(p.fieldType || "") && (el.readOnly || /^(combobox|button)$/.test(lower(el.getAttribute("role"))) || el.hasAttribute("aria-haspopup")));
       if (isCustom) return J(await chooseCustom(el, p));
       if (!wanted) return J({ ok: false, err: "no data value available for this field: " + p.fieldType });
 
@@ -1387,10 +1476,17 @@
       } else { setValue(value); dispatch(el, "input"); }
       dispatch(el, "change");
       if (isDob) {
-        // a calendar pop-up that opened on focus (react-datepicker, jQuery UI...): Enter / Escape closes it, the typed date stays
-        try { ["keydown", "keyup"].forEach(function (t) { el.dispatchEvent(new win.KeyboardEvent(t, { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true, cancelable: true })); }); } catch (_) {}
+        // A calendar pop-up that opened on focus (react-datepicker, jQuery UI...): close it with Escape, never Enter
+        // (Enter makes the calendar re-select its highlighted day, today, and the typed date is lost).
+        try { ["keydown", "keyup"].forEach(function (t) { el.dispatchEvent(new win.KeyboardEvent(t, { key: "Escape", code: "Escape", keyCode: 27, which: 27, bubbles: true, cancelable: true })); }); } catch (_) {}
         await sleep(120);
         try { el.blur(); } catch (_) {}
+        await sleep(200);
+        if (!(el.value === value || sameEntered(el.value, value))) {
+          // the page put its own date back: write ours once more and leave the box
+          try { setValue(value); dispatch(el, "input"); dispatch(el, "change"); el.blur(); } catch (_) {}
+          await sleep(150);
+        }
       }
       var ok = el.value === value || sameEntered(el.value, value);
       return J(ok ? { ok: true } : { ok: false, err: 'value did not stick (page shows "' + String(el.value).slice(0, 24) + '", wanted "' + String(value).slice(0, 24) + '", input type ' + (type || "text") + ")" });

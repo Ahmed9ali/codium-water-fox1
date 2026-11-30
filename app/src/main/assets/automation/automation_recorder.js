@@ -126,7 +126,7 @@
       const el = document.createElement("style");
       el.id = "__automation_recorder_style";
       el.textContent =
-        'button:disabled, input:disabled, [aria-disabled="true"] { pointer-events: auto !important; cursor: crosshair !important; opacity: 0.7 !important; }';
+        'button:disabled, input:disabled, select:disabled, textarea:disabled, [aria-disabled="true"], [class*="--is-disabled"], [class*="isDisabled"], fieldset:disabled * { pointer-events: auto !important; cursor: crosshair !important; opacity: 0.7 !important; }';
       parent.appendChild(el);
       S.styleEl = el;
       return true;
@@ -1140,7 +1140,9 @@
         } catch (_) {}
       }
       if (!actual) { ignore("IGNORED (" + src + "): no interactive target, tapped " + describe(path[0]), path[0]); return; }
-      if (!isVisible(actual) && !isBoxy(actual)) { ignore("IGNORED (" + src + "): not visible " + describe(actual), actual); return; }
+      // Hidden / not-visible / grayed fields ARE recorded: the replay gives them a value and enables them. Only a plain
+      // <input type=hidden> (no field a person could fill) and elements that are gone are skipped.
+      if (!actual.isConnected || (actual.tagName === "INPUT" && (actual.type || "").toLowerCase() === "hidden")) { ignore("IGNORED (" + src + "): hidden input " + describe(actual), actual); return; }
 
       const now = Date.now();
       // v27: the X / close icon of a "Choose country" style popup is not a step
