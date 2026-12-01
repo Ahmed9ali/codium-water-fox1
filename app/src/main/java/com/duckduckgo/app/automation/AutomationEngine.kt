@@ -251,7 +251,8 @@ object AutomationEngine {
         if (config != null) {
             pendingBrowserConfig = null
             Log.d(TAG, "attachWebView: consuming pendingBrowserConfig (script=${config.script?.name})")
-            startAutomation(config, navigateFirstCycle = false)
+            // a saved script always loads its own page fresh: the tab is still opening the URL when we get here
+            startAutomation(config, navigateFirstCycle = config.script != null)
         } else if (hudMode == HudMode.Recording) {
             webView.postDelayed({
                 loadRecorder()?.let { js ->
@@ -359,7 +360,7 @@ object AutomationEngine {
             val cfg = pendingBrowserConfig ?: return@launch
             if (currentWebView?.get() != null) {
                 pendingBrowserConfig = null
-                startAutomation(cfg, navigateFirstCycle = false)
+                startAutomation(cfg, navigateFirstCycle = cfg.script != null)
             }
         }
     }
