@@ -73,10 +73,10 @@ fun GenerateDataScreen(
         unfocusedLabelColor = DuckDuckGoTheme.colors.text.secondary,
         focusedPlaceholderColor = DuckDuckGoTheme.colors.text.secondary,
         unfocusedPlaceholderColor = DuckDuckGoTheme.colors.text.secondary,
-        cursorColor = DuckDuckGoTheme.colors.brand.accentBlue,
+        cursorColor = AutoUi.accent,
         focusedContainerColor = DuckDuckGoTheme.colors.backgrounds.surface,
         unfocusedContainerColor = DuckDuckGoTheme.colors.backgrounds.surface,
-        focusedIndicatorColor = DuckDuckGoTheme.colors.brand.accentBlue,
+        focusedIndicatorColor = AutoUi.accent,
         unfocusedIndicatorColor = DuckDuckGoTheme.colors.text.secondary,
     )
 
@@ -213,7 +213,7 @@ fun GenerateDataScreen(
                 },
                 modifier = Modifier.fillMaxWidth(),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = DuckDuckGoTheme.colors.brand.accentBlue,
+                    containerColor = AutoUi.accent,
                     contentColor = Color.White,
                 ),
                 shape = shape,

@@ -120,7 +120,7 @@ fun GroupDetailScreen(
                     if (usedCount > 0) {
                         Text(
                             text = "Reset Used",
-                            color = DuckDuckGoTheme.colors.brand.accentBlue,
+                            color = AutoUi.accent,
                             fontFamily = VarelaRound,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -286,12 +286,12 @@ fun GroupDetailScreen(
                                 modifier = Modifier
                                     .clip(chipShape)
                                     .background(
-                                        if (isSelected) DuckDuckGoTheme.colors.brand.accentBlue else DuckDuckGoTheme.colors.backgrounds.background,
+                                        if (isSelected) AutoUi.accent else DuckDuckGoTheme.colors.backgrounds.background,
                                         chipShape,
                                     )
                                     .border(
                                         1.dp,
-                                        if (isSelected) DuckDuckGoTheme.colors.brand.accentBlue else DuckDuckGoTheme.colors.text.secondary.copy(alpha = 0.25f),
+                                        if (isSelected) AutoUi.accent else DuckDuckGoTheme.colors.text.secondary.copy(alpha = 0.25f),
                                         chipShape,
                                     )
                                     .clickable {

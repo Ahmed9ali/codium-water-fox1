@@ -120,7 +120,7 @@ fun CreateAutomationScreen(
                 }
                 Text(
                     text = if (useInlineManual) "Select Saved Group" else "+ New / Manual",
-                    color = DuckDuckGoTheme.colors.brand.accentBlue,
+                    color = AutoUi.accent,
                     fontFamily = VarelaRound,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
@@ -189,7 +189,7 @@ fun CreateAutomationScreen(
                                 selected = isSelected,
                                 onClick = { selectedGroup = group.name },
                                 colors = RadioButtonDefaults.colors(
-                                    selectedColor = DuckDuckGoTheme.colors.brand.accentBlue,
+                                    selectedColor = AutoUi.accent,
                                     unselectedColor = DuckDuckGoTheme.colors.text.secondary,
                                 ),
                             )
@@ -235,7 +235,7 @@ fun CreateAutomationScreen(
                         )
                         Text(
                             text = "Reset Used Status",
-                            color = DuckDuckGoTheme.colors.brand.accentBlue,
+                            color = AutoUi.accent,
                             fontFamily = VarelaRound,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -498,7 +498,7 @@ private fun OrderModeOption(
                 selected = selected,
                 onClick = onClick,
                 colors = RadioButtonDefaults.colors(
-                    selectedColor = DuckDuckGoTheme.colors.brand.accentBlue,
+                    selectedColor = AutoUi.accent,
                     unselectedColor = DuckDuckGoTheme.colors.text.secondary,
                 ),
             )

@@ -70,7 +70,7 @@ internal fun InAppConfirmDialog(
             ) {
                 Text(
                     text = cancelLabel,
-                    color = DuckDuckGoTheme.colors.brand.accentBlue,
+                    color = AutoUi.accent,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Medium,
                     modifier = Modifier
@@ -107,10 +107,10 @@ internal fun InAppInputDialog(
         unfocusedTextColor = DuckDuckGoTheme.colors.text.primary,
         focusedLabelColor = DuckDuckGoTheme.colors.text.secondary,
         unfocusedLabelColor = DuckDuckGoTheme.colors.text.secondary,
-        cursorColor = DuckDuckGoTheme.colors.brand.accentBlue,
+        cursorColor = AutoUi.accent,
         focusedContainerColor = DuckDuckGoTheme.colors.backgrounds.background,
         unfocusedContainerColor = DuckDuckGoTheme.colors.backgrounds.background,
-        focusedIndicatorColor = DuckDuckGoTheme.colors.brand.accentBlue,
+        focusedIndicatorColor = AutoUi.accent,
         unfocusedIndicatorColor = DuckDuckGoTheme.colors.text.secondary,
     )
 
@@ -153,7 +153,7 @@ internal fun InAppInputDialog(
             ) {
                 Text(
                     text = cancelLabel,
-                    color = DuckDuckGoTheme.colors.brand.accentBlue,
+                    color = AutoUi.accent,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Medium,
                     modifier = Modifier
@@ -163,7 +163,7 @@ internal fun InAppInputDialog(
                 Spacer(Modifier.width(8.dp))
                 Text(
                     text = confirmLabel,
-                    color = DuckDuckGoTheme.colors.brand.accentBlue,
+                    color = AutoUi.accent,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Medium,
                     modifier = Modifier

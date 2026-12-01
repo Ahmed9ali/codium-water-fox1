@@ -36,7 +36,6 @@ fun MyDataScreen(
     var groupToRename by remember { mutableStateOf<String?>(null) }
     var renameInput by remember { mutableStateOf("") }
     var overflowMenuFor by remember { mutableStateOf<String?>(null) }
-    var showCreateGen by remember { mutableStateOf(false) }
 
     val currentType = if (selectedTab == 0) DataGroupType.RECURRING else DataGroupType.DEFAULT
     val groups = if (selectedTab == 0) VaultRepository.getRecurringGroups() else VaultRepository.getDefaultGroups()
@@ -69,9 +68,6 @@ fun MyDataScreen(
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.weight(1f),
             )
-            IconButton(onClick = { showCreateGen = true }) {
-                Text("✨", fontSize = 20.sp)
-            }
             IconButton(onClick = { onAddClick(currentType) }) {
                 Icon(
                     painter = painterResource(drawable.ic_add_24),
@@ -85,11 +81,11 @@ fun MyDataScreen(
         TabRow(
             selectedTabIndex = selectedTab,
             containerColor = DuckDuckGoTheme.colors.backgrounds.surface,
-            contentColor = DuckDuckGoTheme.colors.brand.accentBlue,
+            contentColor = AutoUi.accent,
             indicator = { tabPositions ->
                 TabRowDefaults.SecondaryIndicator(
                     Modifier.tabIndicatorOffset(tabPositions[selectedTab]),
-                    color = DuckDuckGoTheme.colors.brand.accentBlue
+                    color = AutoUi.accent
                 )
             },
             divider = {
@@ -124,7 +120,7 @@ fun MyDataScreen(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(DuckDuckGoTheme.colors.brand.accentBlue.copy(alpha = 0.1f))
+                .background(AutoUi.accent.copy(alpha = 0.1f))
                 .padding(16.dp)
         ) {
             Text(
@@ -133,7 +129,7 @@ fun MyDataScreen(
                 } else {
                     "Default data is reused infinitely. Perfect for Passwords, DOB, and Names."
                 },
-                color = DuckDuckGoTheme.colors.brand.accentBlue,
+                color = AutoUi.accent,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Medium
             )
@@ -187,14 +183,6 @@ fun MyDataScreen(
                 }
             }
         }
-    }
-
-    if (showCreateGen) {
-        GenerateGroupDialog(
-            recurring = selectedTab == 0,
-            onDismiss = { showCreateGen = false },
-            onCreated = { name, n -> Toast.makeText(context, "Created '$name' with $n values", Toast.LENGTH_SHORT).show() },
-        )
     }
 
     // Delete Confirmation
@@ -257,7 +245,7 @@ private fun GroupRow(
                 ),
                 contentDescription = null,
                 tint = if (group.pinned) {
-                    DuckDuckGoTheme.colors.brand.accentBlue
+                    AutoUi.accent
                 } else {
                     DuckDuckGoTheme.colors.icons.primary
                 },
