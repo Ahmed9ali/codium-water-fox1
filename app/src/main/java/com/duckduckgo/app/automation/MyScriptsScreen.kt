@@ -1,11 +1,9 @@
 package com.duckduckgo.app.automation
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -16,8 +14,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.duckduckgo.app.browser.R
@@ -34,57 +32,59 @@ fun MyScriptsScreen(
     var renameInput by remember { mutableStateOf("") }
     var overflowMenuFor by remember { mutableStateOf<String?>(null) }
 
-    // newest first: the script you just recorded is always on top
-    val scripts = AutomationScriptRepository.scripts.value.sortedByDescending { it.createdAt }
+    val scripts = AutomationScriptRepository.scripts.value
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(DuckDuckGoTheme.colors.backgrounds.background),
     ) {
-        AutomationTopBar(
-            title = "My Scripts",
-            subtitle = if (scripts.isEmpty()) "Nothing recorded yet" else "${scripts.size} saved · newest first",
-            onBack = onBack,
-        )
+        // Top bar
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(DuckDuckGoTheme.colors.backgrounds.surface)
+                .statusBarsPadding()
+                .padding(horizontal = 8.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(
+                    painter = painterResource(drawable.ic_arrow_left_24),
+                    contentDescription = stringResource(R.string.automation_back),
+                    tint = DuckDuckGoTheme.colors.icons.primary,
+                )
+            }
+            Text(
+                text = "My Scripts",
+                color = DuckDuckGoTheme.colors.text.primary,
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.weight(1f),
+            )
+        }
 
         if (scripts.isEmpty()) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(32.dp),
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.CenterHorizontally,
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center,
             ) {
-                AutoIconTile(iconRes = drawable.ic_automation_24, size = 72.dp)
-                Spacer(Modifier.height(18.dp))
                 Text(
-                    text = "No scripts saved yet",
-                    color = DuckDuckGoTheme.colors.text.primary,
-                    fontFamily = VarelaRound,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold,
-                )
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = "Open any website, tap the automation icon and choose Create Automation.",
+                    text = "No scripts saved yet.",
                     color = DuckDuckGoTheme.colors.text.secondary,
-                    fontFamily = VarelaRound,
-                    fontSize = 13.sp,
+                    fontSize = 15.sp,
                 )
             }
         } else {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f)
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                    .padding(16.dp),
             ) {
-                scripts.forEachIndexed { index, script ->
+                scripts.forEach { script ->
                     ScriptRow(
                         script = script,
-                        isLatest = index == 0 && scripts.size > 1,
                         isOverflowOpen = overflowMenuFor == script.id,
                         onCardClick = { onScriptClick(script.id) },
                         onOverflowClick = {
@@ -102,7 +102,6 @@ fun MyScriptsScreen(
                     )
                     Spacer(Modifier.height(12.dp))
                 }
-                Spacer(Modifier.height(24.dp))
             }
         }
     }
@@ -140,7 +139,6 @@ fun MyScriptsScreen(
 @Composable
 private fun ScriptRow(
     script: AutomationScript,
-    isLatest: Boolean,
     isOverflowOpen: Boolean,
     onCardClick: () -> Unit,
     onOverflowClick: () -> Unit,
@@ -148,75 +146,58 @@ private fun ScriptRow(
     onDeleteClick: () -> Unit,
 ) {
     val context = LocalContext.current
-    val shape = RoundedCornerShape(AutoUi.cardRadius)
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(shape)
-                .background(DuckDuckGoTheme.colors.backgrounds.surface, shape)
-                .border(1.dp, AutoUi.hairline(), shape)
+                .background(
+                    color = DuckDuckGoTheme.colors.backgrounds.surface,
+                    shape = RoundedCornerShape(12.dp),
+                )
                 .clickable(onClick = onCardClick)
-                .padding(start = 14.dp, end = 6.dp, top = 14.dp, bottom = 14.dp),
+                .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            AutoLetterTile(letter = script.host.ifBlank { script.name }, size = 46.dp)
-            Spacer(Modifier.width(14.dp))
+            Icon(
+                painter = painterResource(drawable.ic_automation_24),
+                contentDescription = null,
+                tint = DuckDuckGoTheme.colors.brand.accentBlue,
+                modifier = Modifier.size(24.dp),
+            )
+            Spacer(Modifier.width(16.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = script.name,
-                        color = DuckDuckGoTheme.colors.text.primary,
-                        fontFamily = VarelaRound,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                    if (isLatest) {
-                        Spacer(Modifier.width(8.dp))
-                        AutoChip(text = "Latest", color = AutoUi.sand)
-                    }
-                }
-                Spacer(Modifier.height(3.dp))
+                Text(
+                    text = script.name,
+                    color = DuckDuckGoTheme.colors.text.primary,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Medium,
+                )
                 Text(
                     text = "${script.host} · ${script.steps.size} steps",
                     color = DuckDuckGoTheme.colors.text.secondary,
-                    fontFamily = VarelaRound,
-                    fontSize = 12.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    fontSize = 13.sp,
                 )
-                val whenText = autoRelativeTime(script.createdAt)
-                if (whenText.isNotBlank()) {
-                    Text(
-                        text = "Created $whenText",
-                        color = DuckDuckGoTheme.colors.text.secondary.copy(alpha = 0.75f),
-                        fontFamily = VarelaRound,
-                        fontSize = 11.sp,
-                    )
-                }
+            }
+            
+            // FIXED: Play button with the soft blue background
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(DuckDuckGoTheme.colors.brand.accentBlue.copy(alpha = 0.1f))
+                    .clickable { AutomationEngine.launchScriptFromList(script, context) },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    painter = painterResource(id = R.drawable.play_arrow_24px), 
+                    contentDescription = "Run Script",
+                    tint = DuckDuckGoTheme.colors.brand.accentBlue,
+                    modifier = Modifier.size(20.dp)
+                )
             }
 
             Spacer(Modifier.width(8.dp))
-
-            Box(
-                modifier = Modifier
-                    .size(42.dp)
-                    .clip(CircleShape)
-                    .background(AutoUi.gradient)
-                    .clickable { AutomationEngine.launchScriptFromList(script, context) },
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    painter = painterResource(id = R.drawable.play_arrow_24px),
-                    contentDescription = "Run Script",
-                    tint = Color.White,
-                    modifier = Modifier.size(22.dp),
-                )
-            }
 
             IconButton(onClick = onOverflowClick) {
                 Icon(
@@ -228,13 +209,14 @@ private fun ScriptRow(
             }
         }
         if (isOverflowOpen) {
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(4.dp))
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(shape)
-                    .background(DuckDuckGoTheme.colors.backgrounds.surface, shape)
-                    .border(1.dp, AutoUi.hairline(), shape)
+                    .background(
+                        color = DuckDuckGoTheme.colors.backgrounds.surface,
+                        shape = RoundedCornerShape(12.dp),
+                    )
                     .padding(vertical = 4.dp),
             ) {
                 OverflowRow(
@@ -245,7 +227,7 @@ private fun ScriptRow(
                 OverflowRow(
                     icon = drawable.ic_fire_24,
                     label = "Delete",
-                    tint = AutoUi.danger,
+                    tint = DuckDuckGoTheme.colors.text.destructive,
                     onClick = onDeleteClick,
                 )
             }
@@ -264,7 +246,7 @@ private fun OverflowRow(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(horizontal = 18.dp, vertical = 13.dp),
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
@@ -277,7 +259,6 @@ private fun OverflowRow(
         Text(
             text = label,
             color = tint ?: DuckDuckGoTheme.colors.text.primary,
-            fontFamily = VarelaRound,
             fontSize = 14.sp,
         )
     }

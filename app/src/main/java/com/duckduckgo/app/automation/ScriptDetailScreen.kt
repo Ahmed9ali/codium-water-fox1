@@ -209,7 +209,7 @@ fun ScriptDetailScreen(
             Spacer(Modifier.height(8.dp))
             DdgCard {
                 if (recurringGroups.isEmpty()) {
-                    Text("No Recurring groups available.", color = AutoUi.danger, fontSize = 13.sp)
+                    Text("No Recurring groups available.", color = Color.Red, fontSize = 13.sp)
                 } else {
                     recurringGroups.forEach { group ->
                         Row(
@@ -233,7 +233,7 @@ fun ScriptDetailScreen(
                                         selectedGroups - group.name
                                 },
                                 colors = CheckboxDefaults.colors(
-                                    checkedColor = AutoUi.accent,
+                                    checkedColor = DuckDuckGoTheme.colors.brand.accentBlue,
                                 ),
                             )
                             Text(group.name, fontFamily = VarelaRound, fontSize = 14.sp)
@@ -340,11 +340,11 @@ fun ScriptDetailScreen(
                     Surface(
                         shape = RoundedCornerShape(12.dp),
                         color = if (isDropTarget)
-                            AutoUi.accent.copy(alpha = 0.1f)
+                            DuckDuckGoTheme.colors.brand.accentBlue.copy(alpha = 0.1f)
                         else
                             DuckDuckGoTheme.colors.backgrounds.surface,
                         border = if (isDropTarget)
-                            BorderStroke(2.dp, AutoUi.accent)
+                            BorderStroke(2.dp, DuckDuckGoTheme.colors.brand.accentBlue)
                         else null,
                         shadowElevation = if (isDragging) 8.dp else 0.dp,
                         modifier = Modifier
@@ -362,14 +362,14 @@ fun ScriptDetailScreen(
                                 modifier = Modifier
                                     .size(32.dp)
                                     .background(
-                                        AutoUi.accent.copy(alpha = 0.15f),
+                                        DuckDuckGoTheme.colors.brand.accentBlue.copy(alpha = 0.15f),
                                         CircleShape,
                                     ),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Text(
                                     "${index + 1}",
-                                    color = AutoUi.accent,
+                                    color = DuckDuckGoTheme.colors.brand.accentBlue,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 14.sp,
                                 )
@@ -469,12 +469,12 @@ fun ScriptDetailScreen(
                 Icon(
                     painterResource(drawable.ic_add_24),
                     contentDescription = null,
-                    tint = AutoUi.accent,
+                    tint = DuckDuckGoTheme.colors.brand.accentBlue,
                 )
                 Spacer(Modifier.width(8.dp))
                 Text(
                     "Add Step / Function",
-                    color = AutoUi.accent,
+                    color = DuckDuckGoTheme.colors.brand.accentBlue,
                     fontWeight = FontWeight.SemiBold,
                 )
             }
@@ -690,7 +690,7 @@ fun ScriptDetailScreen(
                                     Text(
                                         opt.canonical.take(1).uppercase(),
                                         fontWeight = FontWeight.Bold,
-                                        color = AutoUi.accent,
+                                        color = DuckDuckGoTheme.colors.brand.accentBlue,
                                     )
                                 }
                                 Spacer(Modifier.width(16.dp))

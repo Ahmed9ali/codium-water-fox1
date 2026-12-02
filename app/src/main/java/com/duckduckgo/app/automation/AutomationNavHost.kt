@@ -15,10 +15,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -211,38 +208,28 @@ fun AutomationTopBar(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(DuckDuckGoTheme.colors.backgrounds.background)
+            .background(DuckDuckGoTheme.colors.backgrounds.surface)
             .statusBarsPadding(),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 10.dp),
+                .padding(horizontal = 8.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(
-                modifier = Modifier
-                    .size(42.dp)
-                    .clip(CircleShape)
-                    .background(DuckDuckGoTheme.colors.backgrounds.surface)
-                    .border(1.dp, AutoUi.hairline(), CircleShape)
-                    .clickable(onClick = onBack),
-                contentAlignment = Alignment.Center,
-            ) {
+            IconButton(onClick = onBack) {
                 Icon(
                     painter = painterResource(drawable.ic_arrow_left_24),
                     contentDescription = stringResource(R.string.automation_back),
                     tint = DuckDuckGoTheme.colors.icons.primary,
-                    modifier = Modifier.size(22.dp),
                 )
             }
-            Spacer(Modifier.width(14.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = title,
                     color = DuckDuckGoTheme.colors.text.primary,
                     fontFamily = VarelaRound,
-                    fontSize = 22.sp,
+                    fontSize = 19.sp,
                     fontWeight = FontWeight.Bold,
                 )
                 if (!subtitle.isNullOrBlank()) {
@@ -268,21 +255,22 @@ fun DdgCard(
     onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val shape = RoundedCornerShape(AutoUi.cardRadius)
-    val base = DuckDuckGoTheme.colors.backgrounds.surface
+    val shape = RoundedCornerShape(12.dp)
+    val borderColor = if (selected) {
+        DuckDuckGoTheme.colors.brand.accentBlue
+    } else {
+        DuckDuckGoTheme.colors.text.secondary.copy(alpha = 0.14f)
+    }
+    val borderWidth = if (selected) 1.5.dp else 1.dp
 
     Column(
         modifier = modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(base, shape)
-            .let { if (selected) it.background(AutoUi.softGradient, shape) else it }
-            .let {
-                if (selected) it.border(1.5.dp, AutoUi.borderGradient, shape)
-                else it.border(1.dp, AutoUi.hairline(), shape)
-            }
+            .background(DuckDuckGoTheme.colors.backgrounds.surface, shape)
+            .border(borderWidth, borderColor, shape)
             .let { if (onClick != null) it.clickable(onClick = onClick) else it }
-            .padding(18.dp),
+            .padding(16.dp),
         content = content,
     )
 }
@@ -295,25 +283,19 @@ fun DdgPrimaryButton(
     enabled: Boolean = true,
     iconRes: Int? = null,
 ) {
-    val shape = RoundedCornerShape(AutoUi.buttonRadius)
-    val fill: Brush = if (enabled) AutoUi.gradient else SolidColor(DuckDuckGoTheme.colors.text.disabled.copy(alpha = 0.30f))
     Button(
         onClick = onClick,
         enabled = enabled,
         modifier = modifier
             .fillMaxWidth()
-            .height(52.dp)
-            .clip(shape)
-            .background(fill, shape),
-        shape = shape,
-        contentPadding = PaddingValues(horizontal = 18.dp),
+            .height(50.dp),
+        shape = RoundedCornerShape(12.dp),
         colors = ButtonDefaults.buttonColors(
-            containerColor = Color.Transparent,
+            containerColor = DuckDuckGoTheme.colors.brand.accentBlue,
             contentColor = Color.White,
-            disabledContainerColor = Color.Transparent,
+            disabledContainerColor = DuckDuckGoTheme.colors.text.disabled.copy(alpha = 0.35f),
             disabledContentColor = Color.White.copy(alpha = 0.7f),
         ),
-        elevation = null,
     ) {
         if (iconRes != null) {
             Icon(
@@ -330,7 +312,6 @@ fun DdgPrimaryButton(
             fontFamily = VarelaRound,
             fontSize = 15.sp,
             fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
         )
     }
 }
@@ -348,33 +329,29 @@ fun DdgSecondaryButton(
         enabled = enabled,
         modifier = modifier
             .fillMaxWidth()
-            .height(52.dp),
-        shape = RoundedCornerShape(AutoUi.buttonRadius),
-        border = BorderStroke(1.dp, AutoUi.accent.copy(alpha = 0.55f)),
-        contentPadding = PaddingValues(horizontal = 18.dp),
+            .height(50.dp),
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, DuckDuckGoTheme.colors.brand.accentBlue),
         colors = ButtonDefaults.outlinedButtonColors(
-            containerColor = AutoUi.accent.copy(alpha = 0.07f),
-            contentColor = AutoUi.accent,
-            disabledContainerColor = Color.Transparent,
-            disabledContentColor = DuckDuckGoTheme.colors.text.disabled,
+            containerColor = DuckDuckGoTheme.colors.backgrounds.surface,
+            contentColor = DuckDuckGoTheme.colors.brand.accentBlue,
         ),
     ) {
         if (iconRes != null) {
             Icon(
                 painter = painterResource(iconRes),
                 contentDescription = null,
-                tint = AutoUi.accent,
+                tint = DuckDuckGoTheme.colors.brand.accentBlue,
                 modifier = Modifier.size(18.dp),
             )
             Spacer(Modifier.width(8.dp))
         }
         Text(
             text = text,
-            color = AutoUi.accent,
+            color = DuckDuckGoTheme.colors.brand.accentBlue,
             fontFamily = VarelaRound,
             fontSize = 15.sp,
             fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
         )
     }
 }
@@ -424,17 +401,17 @@ fun DdgTextField(
         singleLine = singleLine,
         keyboardOptions = keyboardOptions,
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(AutoUi.buttonRadius),
+        shape = RoundedCornerShape(12.dp),
         colors = TextFieldDefaults.colors(
             focusedTextColor = DuckDuckGoTheme.colors.text.primary,
             unfocusedTextColor = DuckDuckGoTheme.colors.text.primary,
-            focusedLabelColor = AutoUi.accent,
+            focusedLabelColor = DuckDuckGoTheme.colors.brand.accentBlue,
             unfocusedLabelColor = DuckDuckGoTheme.colors.text.secondary,
-            cursorColor = AutoUi.accent,
+            cursorColor = DuckDuckGoTheme.colors.brand.accentBlue,
             focusedContainerColor = DuckDuckGoTheme.colors.backgrounds.surface,
             unfocusedContainerColor = DuckDuckGoTheme.colors.backgrounds.surface,
-            focusedIndicatorColor = AutoUi.accent,
-            unfocusedIndicatorColor = DuckDuckGoTheme.colors.text.secondary.copy(alpha = 0.28f),
+            focusedIndicatorColor = DuckDuckGoTheme.colors.brand.accentBlue,
+            unfocusedIndicatorColor = DuckDuckGoTheme.colors.text.secondary.copy(alpha = 0.35f),
         ),
     )
 }
@@ -449,11 +426,11 @@ fun DdgSectionHeader(
             text = title,
             color = DuckDuckGoTheme.colors.text.primary,
             fontFamily = VarelaRound,
-            fontSize = 16.sp,
-            fontWeight = FontWeight.Bold,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.SemiBold,
         )
         if (!subtitle.isNullOrBlank()) {
-            Spacer(Modifier.height(3.dp))
+            Spacer(Modifier.height(2.dp))
             Text(
                 text = subtitle,
                 color = DuckDuckGoTheme.colors.text.secondary,
@@ -483,9 +460,9 @@ fun DdgSwitchRow(
                     color = DuckDuckGoTheme.colors.text.primary,
                     fontFamily = VarelaRound,
                     fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = FontWeight.Medium,
                 )
-                Spacer(Modifier.height(3.dp))
+                Spacer(Modifier.height(2.dp))
                 Text(
                     text = subtitle,
                     color = DuckDuckGoTheme.colors.text.secondary,
@@ -499,8 +476,7 @@ fun DdgSwitchRow(
                 onCheckedChange = null,
                 colors = SwitchDefaults.colors(
                     checkedThumbColor = Color.White,
-                    checkedTrackColor = AutoUi.accent,
-                    checkedBorderColor = AutoUi.accent,
+                    checkedTrackColor = DuckDuckGoTheme.colors.brand.accentBlue,
                     uncheckedThumbColor = DuckDuckGoTheme.colors.text.secondary,
                     uncheckedTrackColor = DuckDuckGoTheme.colors.backgrounds.background,
                     uncheckedBorderColor = DuckDuckGoTheme.colors.text.secondary.copy(alpha = 0.5f),
@@ -515,8 +491,27 @@ fun DdgStatusBadge(
     text: String,
     isPositive: Boolean,
 ) {
-    AutoChip(
-        text = text,
-        color = if (isPositive) AutoUi.accent else DuckDuckGoTheme.colors.text.secondary,
-    )
+    val bgColor = if (isPositive) {
+        DuckDuckGoTheme.colors.brand.accentBlue.copy(alpha = 0.14f)
+    } else {
+        DuckDuckGoTheme.colors.text.secondary.copy(alpha = 0.16f)
+    }
+    val textColor = if (isPositive) {
+        DuckDuckGoTheme.colors.brand.accentBlue
+    } else {
+        DuckDuckGoTheme.colors.text.secondary
+    }
+    Box(
+        modifier = Modifier
+            .background(bgColor, RoundedCornerShape(8.dp))
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+    ) {
+        Text(
+            text = text,
+            color = textColor,
+            fontFamily = VarelaRound,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+        )
+    }
 }

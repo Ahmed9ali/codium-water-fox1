@@ -1,12 +1,6 @@
 package com.duckduckgo.app.automation
 
 import android.content.Intent
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -24,8 +18,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -62,10 +54,9 @@ private fun HudContainer(
     title: String,
     subtitle: String,
     onClose: (() -> Unit)?,
-    live: Boolean = false,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val shape = RoundedCornerShape(26.dp)
+    val shape = RoundedCornerShape(16.dp)
     val isTop = AutomationEngine.hudPositionTop
 
     Box(
@@ -78,42 +69,24 @@ private fun HudContainer(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 440.dp)
-                .shadow(14.dp, shape)
+                .heightIn(max = 420.dp) // FIXED: Max height so it doesn't take over screen
                 .clip(shape)
                 .background(DuckDuckGoTheme.colors.backgrounds.surface, shape)
-                .background(AutoUi.softGradient, shape)
-                .border(1.dp, AutoUi.borderGradient, shape)
+                .border(1.5.dp, DuckDuckGoTheme.colors.brand.accentBlue, shape)
                 .clickable(enabled = true, onClick = {})
-                .padding(16.dp),
+                .padding(14.dp),
         ) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                if (live) {
-                    val pulse = rememberInfiniteTransition(label = "hudPulse")
-                    val a by pulse.animateFloat(
-                        initialValue = 0.35f, targetValue = 1f,
-                        animationSpec = infiniteRepeatable(animation = tween(900), repeatMode = RepeatMode.Reverse),
-                        label = "hudPulseAlpha"
-                    )
-                    Box(modifier = Modifier.size(36.dp).clip(CircleShape).background(AutoUi.accent.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
-                        Box(modifier = Modifier.size(12.dp).clip(CircleShape).background(AutoUi.accent.copy(alpha = a)))
-                    }
-                } else {
-                    AutoIconTile(iconRes = drawable.ic_automation_24, size = 36.dp)
-                }
-                Spacer(Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(title, color = DuckDuckGoTheme.colors.text.primary, fontFamily = VarelaRound, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(subtitle, color = DuckDuckGoTheme.colors.text.secondary, fontFamily = VarelaRound, fontSize = 12.sp, maxLines = 5, overflow = TextOverflow.Ellipsis)
+                    Text(title, color = DuckDuckGoTheme.colors.text.primary, fontFamily = VarelaRound, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    Text(subtitle, color = DuckDuckGoTheme.colors.text.secondary, fontFamily = VarelaRound, fontSize = 12.sp)
                 }
-
-                Spacer(Modifier.width(8.dp))
-
+                
                 Box(
                     modifier = Modifier
-                        .size(34.dp)
-                        .clip(CircleShape)
-                        .background(AutoUi.accent.copy(alpha = 0.14f))
+                        .size(32.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(DuckDuckGoTheme.colors.brand.accentBlue.copy(alpha = 0.1f))
                         .clickable { AutomationEngine.toggleHudPosition() },
                     contentAlignment = Alignment.Center
                 ) {
@@ -122,26 +95,20 @@ private fun HudContainer(
                             id = if (isTop) R.drawable.arrow_cool_down_24px else R.drawable.arrow_warm_up_24px
                         ),
                         contentDescription = "Move HUD",
-                        tint = AutoUi.accent,
+                        tint = DuckDuckGoTheme.colors.brand.accentBlue,
                         modifier = Modifier.size(20.dp)
                     )
                 }
+                
+                Spacer(Modifier.width(8.dp))
 
                 if (onClose != null) {
-                    Spacer(Modifier.width(8.dp))
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(CircleShape)
-                            .background(DuckDuckGoTheme.colors.text.secondary.copy(alpha = 0.12f))
-                            .clickable(onClick = onClose),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text("✕", color = DuckDuckGoTheme.colors.text.secondary, fontSize = 15.sp)
+                    IconButton(onClick = onClose, modifier = Modifier.size(32.dp)) {
+                        Text("✕", color = DuckDuckGoTheme.colors.text.secondary, fontSize = 18.sp)
                     }
                 }
             }
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(8.dp))
             content()
         }
     }
@@ -158,7 +125,7 @@ private fun HudMenuPanel() {
         Spacer(Modifier.height(14.dp))
         Text(
             text = "Manage Scripts & Data →",
-            color = AutoUi.accent,
+            color = DuckDuckGoTheme.colors.brand.accentBlue,
             fontFamily = VarelaRound, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
             textAlign = TextAlign.Center,
             modifier = Modifier.fillMaxWidth().clickable {
@@ -176,10 +143,9 @@ private fun HudRecordingPanel() {
     val isPaused = AutomationEngine.hudRecordingPaused
 
     HudContainer(
-        title = if (isPaused) "Paused" else "Recording",
+        title = if (isPaused) "⏸ Paused" else "● Recording",
         subtitle = if (isPaused) "Website unlocked." else "${steps.size} step(s) captured",
-        onClose = null,
-        live = !isPaused
+        onClose = null
     ) {
         if (phase == RecordingPhase.Saving) {
             RecordingSavePanel(host, steps.size)
@@ -189,7 +155,7 @@ private fun HudRecordingPanel() {
     }
 }
 
-private val RECORDING_ROW_HEIGHT = 40.dp
+private val RECORDING_ROW_HEIGHT = 30.dp
 private const val RECORDING_VISIBLE_ROWS = 4
 
 @Composable
@@ -230,19 +196,13 @@ private fun RecordingCapturePanel(steps: List<RecordedStep>, isPaused: Boolean) 
 @Composable
 private fun RecordingStepRow(step: RecordedStep) {
     var showPicker by remember { mutableStateOf(false) }
-    Row(modifier = Modifier.fillMaxWidth().height(RECORDING_ROW_HEIGHT).clip(RoundedCornerShape(12.dp)).clickable(enabled = step.isField) { showPicker = true }, verticalAlignment = Alignment.CenterVertically) {
-        Box(modifier = Modifier.size(24.dp).clip(CircleShape).background(AutoUi.accent.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
-            Text("${step.sequenceIndex}", color = AutoUi.accent, fontFamily = VarelaRound, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-        }
-        Spacer(Modifier.width(10.dp))
-        Text(step.displayLabel, color = DuckDuckGoTheme.colors.text.primary, fontFamily = VarelaRound, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-        if (step.isField && step.fieldType.isNotBlank()) { Spacer(Modifier.width(6.dp)); RecordingChip(step.fieldType, compact = true) {} }
-        else if (step.isField && !step.verified) { Spacer(Modifier.width(6.dp)); RecordingChip("Assign", compact = true, tint = AutoUi.warn) { showPicker = true } }
-        Spacer(Modifier.width(8.dp))
-        AutoDot(color = if (step.verified) AutoUi.success else AutoUi.danger, size = 9.dp)
-        Box(modifier = Modifier.size(32.dp).clip(CircleShape).clickable { AutomationEngine.removeRecordedStep(step.id) }, contentAlignment = Alignment.Center) {
-            Text("×", color = DuckDuckGoTheme.colors.text.secondary, fontSize = 18.sp)
-        }
+    Row(modifier = Modifier.fillMaxWidth().height(RECORDING_ROW_HEIGHT).clickable(enabled = step.isField) { showPicker = true }, verticalAlignment = Alignment.CenterVertically) {
+        Text("${step.sequenceIndex}. ${step.displayLabel}", color = DuckDuckGoTheme.colors.text.primary, fontFamily = VarelaRound, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        if (step.isField && step.fieldType.isNotBlank()) { RecordingChip(step.fieldType, compact = true) {}; Spacer(Modifier.width(6.dp)) }
+        else if (step.isField && !step.verified) { RecordingChip("Assign", compact = true) { showPicker = true }; Spacer(Modifier.width(6.dp)) }
+        Text(if (step.verified) "✓" else "✗", color = if (step.verified) Color(0xFF2E7D32) else Color(0xFFD32F2F),
+            fontFamily = VarelaRound, fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 6.dp))
+        Text("×", color = DuckDuckGoTheme.colors.text.secondary, fontSize = 16.sp, modifier = Modifier.clickable { AutomationEngine.removeRecordedStep(step.id) }.padding(4.dp))
     }
     if (showPicker) FieldTypePickerDialog(stepId = step.id, onDismiss = { showPicker = false })
 }
@@ -295,17 +255,17 @@ private fun RecordingSavePanel(host: String, stepCount: Int) {
 }
 
 @Composable
-private fun RecordingChip(text: String, compact: Boolean = false, tint: Color = AutoUi.accent, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(50)
-    Box(modifier = Modifier.clip(shape).background(tint.copy(alpha = 0.15f), shape).clickable(onClick = onClick)
-        .padding(horizontal = if (compact) 9.dp else 12.dp, vertical = if (compact) 3.dp else 7.dp)) {
-        Text(text, color = tint, fontFamily = VarelaRound, fontSize = if (compact) 10.sp else 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+private fun RecordingChip(text: String, compact: Boolean = false, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(8.dp)
+    Box(modifier = Modifier.clip(shape).background(DuckDuckGoTheme.colors.brand.accentBlue.copy(alpha = 0.14f), shape).clickable(onClick = onClick)
+        .padding(horizontal = if (compact) 8.dp else 10.dp, vertical = if (compact) 3.dp else 6.dp)) {
+        Text(text, color = DuckDuckGoTheme.colors.brand.accentBlue, fontFamily = VarelaRound, fontSize = if (compact) 10.sp else 11.sp, fontWeight = FontWeight.SemiBold)
     }
 }
 
 @Composable
 private fun HudScriptListPanel() {
-    val scripts = AutomationEngine.hudAvailableScripts.sortedByDescending { it.createdAt }
+    val scripts = AutomationEngine.hudAvailableScripts
     HudContainer(title = "Run Automation", subtitle = "Select a script for this page", onClose = { AutomationEngine.closeHud() }) {
         if (scripts.isEmpty()) {
             Box(modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
@@ -326,7 +286,7 @@ private fun HudScriptListPanel() {
                         }
                         Spacer(Modifier.height(4.dp))
                         Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
-                            Text("Edit Script", color = AutoUi.accent, fontFamily = VarelaRound, fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                            Text("Edit Script", color = DuckDuckGoTheme.colors.brand.accentBlue, fontFamily = VarelaRound, fontSize = 11.sp, fontWeight = FontWeight.Bold,
                                 modifier = Modifier.clickable { AutomationEngine.openScriptEditor(script) }.padding(4.dp))
                         }
                     }
@@ -440,7 +400,7 @@ private fun HudScriptEditPanel() {
                     showDeleteDialog = false
                 })
                 Spacer(Modifier.height(8.dp))
-                Text("Cancel", color = AutoUi.accent, fontFamily = VarelaRound, fontSize = 13.sp, textAlign = TextAlign.Center,
+                Text("Cancel", color = DuckDuckGoTheme.colors.brand.accentBlue, fontFamily = VarelaRound, fontSize = 13.sp, textAlign = TextAlign.Center,
                     modifier = Modifier.fillMaxWidth().clickable { showDeleteDialog = false }.padding(8.dp))
             }
         }
@@ -488,7 +448,7 @@ private fun HudRunSetupPanel() {
             Text("Recurring Data", color = DuckDuckGoTheme.colors.text.primary, fontFamily = VarelaRound, fontSize = 13.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(4.dp))
             if (selectedGroups.isEmpty()) {
-                Text("Data not selected. Edit script to assign data.", color = AutoUi.danger, fontSize = 13.sp)
+                Text("Data not selected. Edit script to assign data.", color = Color.Red, fontSize = 13.sp)
             } else {
                 Box(modifier = Modifier.fillMaxWidth().background(DuckDuckGoTheme.colors.backgrounds.background, RoundedCornerShape(8.dp)).padding(12.dp)) {
                     Text(selectedGroups.joinToString(", "), fontFamily = VarelaRound, fontSize = 14.sp, fontWeight = FontWeight.Medium)
@@ -539,10 +499,10 @@ private fun HudRunSetupPanel() {
         
         if (missingGroups.isNotEmpty()) {
             Spacer(Modifier.height(6.dp))
-            Text("Group(s) ${missingGroups.joinToString(", ")} deleted. Edit script.", color = AutoUi.danger, fontSize = 11.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+            Text("Group(s) ${missingGroups.joinToString(", ")} deleted. Edit script.", color = Color.Red, fontSize = 11.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
         } else if (hasNoUnusedData) {
             Spacer(Modifier.height(6.dp))
-            Text("All selected recurring groups are empty or used.", color = AutoUi.danger, fontSize = 11.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+            Text("All selected recurring groups are empty or used.", color = Color.Red, fontSize = 11.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
         }
     }
 }
@@ -555,15 +515,12 @@ private fun HudRunningPanel() {
     val status = AutomationEngine.hudStatus
     val unusedLeft = AutomationEngine.hudSelectedGroups.sumOf { VaultRepository.unusedProfileCount(it) }
 
-    HudContainer(title = "Automation · ${AutomationEngine.hudGroupName}", subtitle = status.ifBlank { "Running..." }, onClose = null,
-        live = state != AutomationState.PAUSED && state != AutomationState.COMPLETED) {
-        Spacer(Modifier.height(4.dp))
-        val target = if (total <= 0) 0f else (completed.toFloat() / total.toFloat()).coerceIn(0f, 1f)
-        val shown by animateFloatAsState(targetValue = target, label = "hudProgress")
-        Box(modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(50)).background(AutoUi.accent.copy(alpha = 0.14f))) {
-            if (shown > 0f) Box(modifier = Modifier.fillMaxHeight().fillMaxWidth(shown).clip(RoundedCornerShape(50)).background(AutoUi.gradient))
-        }
-        Spacer(Modifier.height(10.dp))
+    HudContainer(title = "Automation · ${AutomationEngine.hudGroupName}", subtitle = status.ifBlank { "Running..." }, onClose = null) {
+        Spacer(Modifier.height(8.dp))
+        LinearProgressIndicator(progress = { if (total <= 0) 0f else (completed.toFloat() / total.toFloat()).coerceIn(0f, 1f) },
+            modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(4.dp)),
+            color = DuckDuckGoTheme.colors.brand.accentBlue, trackColor = DuckDuckGoTheme.colors.backgrounds.background)
+        Spacer(Modifier.height(8.dp))
         
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text("$unusedLeft unused profiles", color = DuckDuckGoTheme.colors.text.secondary, fontFamily = VarelaRound, fontSize = 11.sp)
